@@ -4,15 +4,15 @@ A small, self-hosted webhook inbox with a phone-friendly web UI. Send a test eve
 
 ## Run locally
 
-Requires Python 3.12; no packages to install.
+Requires Go 1.23+ and a C compiler (for the embedded SQLite driver).
 
 ```sh
-export HOOKBENCH_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+export HOOKBENCH_PASSWORD="$(openssl rand -hex 24)"
 printf 'Password: %s\n' "$HOOKBENCH_PASSWORD"
-python3 app.py
+go run .
 ```
 
-Open http://127.0.0.1:8080 and sign in as `hookbench` with the generated password. Use **Send event** twice to test duplicate handling or **New ID** to create a distinct event. The file `hookbench.sqlite3` survives restarts.
+Open http://127.0.0.1:8080 and sign in as `hookbench` with the generated password. Use **Send event** twice to test duplicate handling or **New ID** to create a distinct event. The file `hookbench.sqlite3` survives restarts. The Go server uses the same SQLite schema as the original version; keep the existing database file or volume to preserve events. Back up the database before switching versions.
 
 ## Send from another app during development
 
@@ -33,10 +33,10 @@ docker run --rm -p 127.0.0.1:8080:8080 --env HOOKBENCH_PASSWORD \
   --mount source=hookbench-data,target=/data hookbench
 ```
 
-To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
+The container listens on `PORT` (default 8080). To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
 
 ## Tests
 
 ```sh
-python3 -m unittest -v
+go test -race ./...
 ```
