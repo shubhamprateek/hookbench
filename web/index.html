@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookBench · Webhook inbox</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<main>
+  <header><p class="label">WEBHOOK LAB</p><h1>HookBench</h1><p>Inspect your latest test events and see what happens when the same event arrives again.</p></header>
+  <section aria-labelledby="send-title"><h2 id="send-title">Send a test event</h2>
+    <form id="event-form">
+      <label for="event-id">Event ID</label>
+      <input id="event-id" required maxlength="128" autocomplete="off">
+      <label for="payload">JSON payload</label>
+      <textarea id="payload" rows="5" required spellcheck="false"></textarea>
+      <div class="actions"><button type="submit">Send event</button><button type="button" id="new-id" class="secondary">New ID</button></div>
+    </form>
+    <p role="status" id="send-state"></p>
+  </section>
+  <section aria-labelledby="inbox-title">
+    <div class="section-head"><h2 id="inbox-title">Inbox</h2><button type="button" id="refresh" class="secondary">Refresh</button></div>
+    <p id="inbox-state" role="status">Loading…</p><div id="events"></div>
+  </section>
+</main>
+</body>
+</html>

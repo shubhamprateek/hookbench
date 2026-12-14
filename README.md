@@ -1,1 +1,42 @@
-# hookbench
+# HookBench
+
+A small, self-hosted webhook inbox with a phone-friendly web UI. Send a test event, inspect its stored JSON, then send the same ID again to see the delivery count rise without overwriting the original payload.
+
+## Run locally
+
+Requires Python 3.12; no packages to install.
+
+```sh
+export HOOKBENCH_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+printf 'Password: %s\n' "$HOOKBENCH_PASSWORD"
+python3 app.py
+```
+
+Open http://127.0.0.1:8080 and sign in as `hookbench` with the generated password. Use **Send event** twice to test duplicate handling or **New ID** to create a distinct event. The file `hookbench.sqlite3` survives restarts.
+
+## Send from another app during development
+
+```sh
+curl -u "hookbench:$HOOKBENCH_PASSWORD" \
+  -H 'Content-Type: application/json' -H 'X-Event-Id: order-123' \
+  -d '{"type":"order.created","order_id":"123"}' http://127.0.0.1:8080/api/events
+```
+
+New IDs return 201, duplicates return 200, and requests without an ID get a new ID. The first accepted payload for an ID stays unchanged. The web inbox shows the latest 50 distinct IDs.
+
+## Container / deployment
+
+```sh
+docker build -t hookbench .
+docker volume create hookbench-data
+docker run --rm -p 127.0.0.1:8080:8080 --env HOOKBENCH_PASSWORD \
+  --mount source=hookbench-data,target=/data hookbench
+```
+
+To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
+
+## Tests
+
+```sh
+python3 -m unittest -v
+```
