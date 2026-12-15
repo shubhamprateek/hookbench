@@ -17,7 +17,7 @@ test("filters combine, do not refetch, and persist across refresh",async()=>{
   if(!controls.has(id))controls.set(id,new Element());
   return controls.get(id);
  };
- const events=[
+ let events=[
   {id:"Order-A",attempts:1,payload:{id:"demo"}},
   {id:"Order-B",attempts:2,payload:{id:"demo"}},
   {id:"Refund-A",attempts:3,payload:{id:"demo"}}
@@ -29,6 +29,7 @@ test("filters combine, do not refetch, and persist across refresh",async()=>{
  });
  const shown=()=>get("#events").children.map(card=>card.children[0].textContent);
  const id=get("#filter-id"),duplicates=get("#filter-duplicates");
+ get("#events").children[1].open=true;
  id.value=" oRdEr ";
  id.events.input();
  assert.deepEqual(shown(),["Order-A · 1 delivery","Order-B · 2 deliveries"]);
@@ -36,15 +37,37 @@ test("filters combine, do not refetch, and persist across refresh",async()=>{
  duplicates.events.change();
  assert.deepEqual(shown(),["Order-B · 2 deliveries"]);
  assert.match(get("#inbox-state").textContent,/1 of 3/);
+ assert.equal(get("#events").children[0].open,true);
  assert.equal(calls,1);
+ events=events.map(row=>row.id==="Order-B"?{...row,attempts:3,received:"2026-12-15T00:00:00Z"}:row);
  await get("#refresh").onclick();
- assert.deepEqual(shown(),["Order-B · 2 deliveries"]);
+ assert.deepEqual(shown(),["Order-B · 3 deliveries"]);
+ assert.equal(get("#events").children[0].open,true);
+ assert.match(get("#events").children[0].children[1].textContent,/^First received /);
  failed=true;
  await get("#refresh").onclick();
  assert.match(get("#inbox-state").textContent,/Showing last loaded inbox/);
- assert.deepEqual(shown(),["Order-B · 2 deliveries"]);
+ assert.deepEqual(shown(),["Order-B · 3 deliveries"]);
  id.value="not-found";
  id.events.input();
  assert.deepEqual(shown(),[]);
  assert.match(get("#inbox-state").textContent,/0 of 3/);
+ id.value="";
+ id.events.input();
+ assert.equal(get("#events").children[0].open,true);
+ get("#events").children[0].open=false;
+ id.value="refund";
+ id.events.input();
+ id.value="";
+ id.events.input();
+ assert.equal(get("#events").children[0].open,false);
+
+ get("#events").children[0].open=true;
+ const old=events;
+ failed=false;
+ events=events.filter(row=>row.id!=="Order-B");
+ await get("#refresh").onclick();
+ events=old;
+ await get("#refresh").onclick();
+ assert.equal(get("#events").children[0].open,false);
 });

@@ -14,6 +14,8 @@ const idFilter = document.querySelector("#filter-id");
 const duplicatesOnly = document.querySelector("#filter-duplicates");
 let records = null;
 let inboxError = "";
+const expandedIds = new Set();
+let visibleCards = new Map();
 function renderInbox() {
   if (records === null) return;
   const query = idFilter.value.trim().toLowerCase();
@@ -21,16 +23,31 @@ function renderInbox() {
   const matching = records.filter(record =>
     record.id.toLowerCase().includes(query) && (!duplicatesOnly.checked || record.attempts > 1)
   );
+  // Capture native details state before replacing rows. A filter can hide an
+  // open event without resetting it, but only keep state for the current inbox.
+  for (const [id, card] of visibleCards) {
+    if (card.open) expandedIds.add(id);
+    else expandedIds.delete(id);
+  }
+  const inboxIds = new Set(records.map(record => record.id));
+  for (const id of expandedIds) {
+    if (!inboxIds.has(id)) expandedIds.delete(id);
+  }
+  visibleCards = new Map();
   events.replaceChildren();
   const label = active ? matching.length + " of " + records.length + " recent events match."
     : records.length ? "Most recent " + records.length + " distinct events." : "No events yet.";
   inboxState.textContent = inboxError ? inboxError + " Showing last loaded inbox. " + label : label;
   for (const record of matching) {
     const card = document.createElement("details");
+    card.open = expandedIds.has(record.id);
+    visibleCards.set(record.id, card);
     const title = document.createElement("summary");
     title.textContent = record.id + " · " + record.attempts + (record.attempts === 1 ? " delivery" : " deliveries");
     const timestamp = document.createElement("p");
-    timestamp.textContent = new Date(record.received).toLocaleString();
+    const received = new Date(record.received);
+    timestamp.textContent = Number.isFinite(received.getTime())
+      ? "First received " + received.toLocaleString() : "First received time unavailable";
     const code = document.createElement("pre");
     code.textContent = JSON.stringify(record.payload, null, 2);
     card.append(title, timestamp, code);
