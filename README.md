@@ -22,7 +22,7 @@ curl -u "hookbench:$HOOKBENCH_PASSWORD" \
   -d '{"type":"order.created","order_id":"123"}' http://127.0.0.1:8080/api/events
 ```
 
-New IDs return 201, duplicates return 200, and requests without an ID get a new ID. The first accepted payload for an ID stays unchanged. The web inbox shows the latest 50 distinct IDs.
+New IDs return 201, duplicates return 200, and requests without an ID get a new ID. The first accepted payload for an ID stays unchanged. The web inbox shows the latest 50 distinct IDs. Filter by ID or repeated deliveries. Open event details stay expanded through filtering and inbox refresh (until the event leaves the recent list). The displayed time is the first receipt, not the time of a retry.
 
 ## Container / deployment
 
@@ -39,4 +39,5 @@ The container listens on `PORT` (default 8080). To use remotely, put it behind a
 
 ```sh
 go test -race ./...
+node --test test/*.test.cjs
 ```
