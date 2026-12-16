@@ -71,3 +71,56 @@ test("filters combine, do not refetch, and persist across refresh",async()=>{
  await get("#refresh").onclick();
  assert.equal(get("#events").children[0].open,false);
 });
+
+test("older refresh responses and errors cannot overwrite the newest result", async () => {
+ const controls = new Map();
+ class Element {
+  constructor() { this.value = ""; this.children = []; }
+  addEventListener() {}
+  append(...children) { this.children.push(...children); }
+  replaceChildren() { this.children = []; }
+ }
+ function control(id) {
+  if (!controls.has(id)) controls.set(id, new Element());
+  return controls.get(id);
+ }
+ const pending = [];
+ const first = vm.runInNewContext(readFileSync("web/app.js", "utf8"), {
+  document: {querySelector: control, createElement: () => new Element()},
+  crypto: {getRandomValues: v => v},
+  fetch: () => new Promise(resolve => pending.push(resolve))
+ });
+ const respond = (index, id) => pending[index]({
+  ok: true, json: async () => ({events: [{id, attempts: 1, payload: {}}]})
+ });
+ respond(0, "initial");
+ await first;
+
+ const refresh = control("#refresh").onclick;
+ const older = refresh();
+ const newer = refresh();
+ respond(2, "newest");
+ await newer;
+ respond(1, "stale");
+ await older;
+ const shown = () => control("#events").children[0].children[0].textContent;
+ assert.match(shown(), /^newest /);
+
+ const earlierFailure = refresh();
+ const latestSuccess = refresh();
+ respond(4, "latest");
+ await latestSuccess;
+ pending[3]({ok: false});
+ await earlierFailure;
+ assert.match(shown(), /^latest /);
+ assert.doesNotMatch(control("#inbox-state").textContent, /Could not refresh/);
+
+ const earlierSuccess = refresh();
+ const latestFailure = refresh();
+ pending[6]({ok: false});
+ await latestFailure;
+ respond(5, "outdated");
+ await earlierSuccess;
+ assert.match(shown(), /^latest /);
+ assert.match(control("#inbox-state").textContent, /Showing last loaded inbox/);
+});

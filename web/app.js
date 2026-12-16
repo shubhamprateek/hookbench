@@ -14,6 +14,7 @@ const idFilter = document.querySelector("#filter-id");
 const duplicatesOnly = document.querySelector("#filter-duplicates");
 let records = null;
 let inboxError = "";
+let refreshVersion = 0;
 const expandedIds = new Set();
 let visibleCards = new Map();
 function renderInbox() {
@@ -57,13 +58,19 @@ function renderInbox() {
 idFilter.addEventListener("input", renderInbox);
 duplicatesOnly.addEventListener("change", renderInbox);
 async function loadInbox() {
+  // A manual refresh and post-submission refresh can overlap. Only the latest
+  // request may replace the visible inbox or show a refresh error.
+  const version = ++refreshVersion;
   try {
     const response = await fetch("/api/events");
     if (!response.ok) throw Error();
-    ({events: records} = await response.json());
+    const {events: nextRecords} = await response.json();
+    if (version !== refreshVersion) return;
+    records = nextRecords;
     inboxError = "";
     renderInbox();
   } catch {
+    if (version !== refreshVersion) return;
     inboxError = "Could not refresh the inbox.";
     if (records === null) inboxState.textContent = inboxError;
     else renderInbox();
