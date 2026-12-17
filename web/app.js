@@ -12,6 +12,7 @@ payload.value = JSON.stringify({type: "order.created", order_id: "demo-123"}, nu
 document.querySelector("#new-id").onclick = newId;
 const idFilter = document.querySelector("#filter-id");
 const duplicatesOnly = document.querySelector("#filter-duplicates");
+const clearFilters = document.querySelector("#clear-filters");
 let records = null;
 let inboxError = "";
 let refreshVersion = 0;
@@ -21,9 +22,10 @@ function eventType(record) {
   return typeof record.payload?.type === "string" ? record.payload.type.trim() : "";
 }
 function renderInbox() {
-  if (records === null) return;
   const query = idFilter.value.trim().toLowerCase();
   const active = query !== "" || duplicatesOnly.checked;
+  clearFilters.hidden = idFilter.value === "" && !duplicatesOnly.checked;
+  if (records === null) return;
   const matching = records.filter(record =>
     (record.id.toLowerCase().includes(query) || eventType(record).toLowerCase().includes(query)) &&
     (!duplicatesOnly.checked || record.attempts > 1)
@@ -67,6 +69,12 @@ function renderInbox() {
 }
 idFilter.addEventListener("input", renderInbox);
 duplicatesOnly.addEventListener("change", renderInbox);
+clearFilters.onclick = () => {
+  idFilter.value = "";
+  duplicatesOnly.checked = false;
+  idFilter.focus();
+  renderInbox();
+};
 async function loadInbox() {
   // A manual refresh and post-submission refresh can overlap. Only the latest
   // request may replace the visible inbox or show a refresh error.

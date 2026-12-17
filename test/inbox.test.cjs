@@ -163,3 +163,47 @@ test("matches top-level string event types case-insensitively with the duplicate
  assert.equal(titles()[0].textContent,"demo-c · 2 deliveries");
  assert.deepEqual(titles()[0].children,[]);
 });
+
+test("clear filters restores the inbox locally and focuses the search",async()=>{
+ const elements=new Map();
+ let focus, calls=0;
+ class Element {
+  constructor(){this.value="";this.checked=false;this.hidden=true;this.children=[];this.events={}}
+  addEventListener(name,fn){this.events[name]=fn}
+  append(...nodes){this.children.push(...nodes)}
+  replaceChildren(){this.children=[]}
+  focus(){focus=this}
+ }
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,new Element());
+  return elements.get(id);
+ };
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  document:{querySelector:get,createElement:()=>new Element()},
+  crypto:{getRandomValues:v=>v},
+  fetch:async()=>{calls++;return {ok:true,json:async()=>({events:[
+   {id:"first",attempts:1,payload:{type:"order.created"}},
+   {id:"second",attempts:2,payload:{type:"order.canceled"}}
+  ]})}}
+ });
+ const search=get("#filter-id"),dupes=get("#filter-duplicates"),clear=get("#clear-filters"),events=get("#events");
+ assert.equal(clear.hidden,true);
+ events.children[0].open=true;
+ search.value="does not match";
+ search.events.input();
+ dupes.checked=true;
+ dupes.events.change();
+ assert.equal(clear.hidden,false);
+ assert.equal(events.children.length,0);
+ clear.onclick();
+ assert.equal(search.value,"");
+ assert.equal(dupes.checked,false);
+ assert.equal(clear.hidden,true);
+ assert.equal(focus,search);
+ assert.equal(events.children.length,2);
+ assert.equal(events.children[0].open,true);
+ assert.equal(calls,1);
+ search.value="  ";
+ search.events.input();
+ assert.equal(clear.hidden,false);
+});
