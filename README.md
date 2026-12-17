@@ -41,3 +41,5 @@ The container listens on `PORT` (default 8080). To use remotely, put it behind a
 go test -race ./...
 node --test test/*.test.cjs
 ```
+
+The inbox search matches event IDs and a top-level string `type` in the original payload. It combines with **Duplicate deliveries only** and checks the latest 50 distinct events, not the entire history.

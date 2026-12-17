@@ -17,12 +17,16 @@ let inboxError = "";
 let refreshVersion = 0;
 const expandedIds = new Set();
 let visibleCards = new Map();
+function eventType(record) {
+  return typeof record.payload?.type === "string" ? record.payload.type.trim() : "";
+}
 function renderInbox() {
   if (records === null) return;
   const query = idFilter.value.trim().toLowerCase();
   const active = query !== "" || duplicatesOnly.checked;
   const matching = records.filter(record =>
-    record.id.toLowerCase().includes(query) && (!duplicatesOnly.checked || record.attempts > 1)
+    (record.id.toLowerCase().includes(query) || eventType(record).toLowerCase().includes(query)) &&
+    (!duplicatesOnly.checked || record.attempts > 1)
   );
   // Capture native details state before replacing rows. A filter can hide an
   // open event without resetting it, but only keep state for the current inbox.
@@ -45,6 +49,12 @@ function renderInbox() {
     visibleCards.set(record.id, card);
     const title = document.createElement("summary");
     title.textContent = record.id + " · " + record.attempts + (record.attempts === 1 ? " delivery" : " deliveries");
+    const type = eventType(record);
+    if (type) {
+      const characters = Array.from(type);
+      const preview = characters.length > 80 ? characters.slice(0, 80).join("") + "…" : type;
+      title.append(" · Type: " + preview);
+    }
     const timestamp = document.createElement("p");
     const received = new Date(record.received);
     timestamp.textContent = Number.isFinite(received.getTime())
