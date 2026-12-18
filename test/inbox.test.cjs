@@ -217,7 +217,7 @@ test("invalid test payloads stay in the editor without making a request", async 
     return elements.get(id);
   }
   await vm.runInNewContext(readFileSync("web/app.js", "utf8"), {
-    document: {querySelector: get},
+    TextEncoder, document: {querySelector: get},
     crypto: {getRandomValues: v => v},
     fetch: async (url, options) => {
       requests.push({url, options});
@@ -235,7 +235,16 @@ test("invalid test payloads stay in the editor without making a request", async 
     assert.equal(button.disabled, false);
     assert.match(get("#send-state").textContent, /valid JSON object/);
   }
-  payload.value = ' { "type": "order.created" } ';
+  const head = '{"note":"', tail = '"}';
+  const exact = head + "a".repeat(16 * 1024 - head.length - tail.length) + tail;
+  const oversized = exact.replace("a","€");
+  assert.equal(oversized.length,exact.length);
+  payload.value = oversized;
+  await submit();
+  assert.equal(requests.length,1);
+  assert.equal(payload.value,oversized);
+  assert.match(get("#send-state").textContent,/16 KiB or smaller/);
+  payload.value = exact;
   await submit();
   assert.equal(requests.length, 3);
   assert.equal(requests[1].options.method, "POST");

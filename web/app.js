@@ -105,6 +105,12 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     payload.focus();
     return;
   }
+  // Match the server’s limit using UTF-8 bytes, not JavaScript characters.
+  if (new TextEncoder().encode(payload.value).byteLength > 16 * 1024) {
+    sendState.textContent = "Payload must be 16 KiB or smaller. Nothing was sent.";
+    payload.focus();
+    return;
+  }
   sendState.textContent = "Sending…";
   const button = event.submitter;
   button.disabled = true;
