@@ -207,3 +207,39 @@ test("clear filters restores the inbox locally and focuses the search",async()=>
  search.events.input();
  assert.equal(clear.hidden,false);
 });
+
+test("invalid test payloads stay in the editor without making a request", async () => {
+  const elements = new Map(), requests = [];
+  function get(id) {
+    if (!elements.has(id)) elements.set(id, {
+      value: "", addEventListener(){}, replaceChildren(){}, focus(){this.focused = true;}
+    });
+    return elements.get(id);
+  }
+  await vm.runInNewContext(readFileSync("web/app.js", "utf8"), {
+    document: {querySelector: get},
+    crypto: {getRandomValues: v => v},
+    fetch: async (url, options) => {
+      requests.push({url, options});
+      return {ok: true, json: async () => options ? {duplicate: false} : {events: []}};
+    }
+  });
+  const payload = get("#payload"), button = {disabled: false};
+  const submit = () => get("#event-form").onsubmit({preventDefault(){}, submitter: button});
+  for (const invalid of ['{"type":', '[]', 'null', '42', '"event"']) {
+    payload.value = invalid;
+    await submit();
+    assert.equal(requests.length, 1);
+    assert.equal(payload.value, invalid);
+    assert.equal(payload.focused, true);
+    assert.equal(button.disabled, false);
+    assert.match(get("#send-state").textContent, /valid JSON object/);
+  }
+  payload.value = ' { "type": "order.created" } ';
+  await submit();
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].options.method, "POST");
+  assert.equal(requests[1].options.body, payload.value);
+  assert.match(get("#send-state").textContent, /Event stored/);
+  assert.equal(button.disabled, false);
+});

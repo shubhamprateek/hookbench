@@ -97,6 +97,14 @@ async function loadInbox() {
 document.querySelector("#refresh").onclick = loadInbox;
 document.querySelector("#event-form").onsubmit = async (event) => {
   event.preventDefault();
+  try {
+    const value = JSON.parse(payload.value);
+    if (value === null || typeof value !== "object" || Array.isArray(value)) throw Error();
+  } catch {
+    sendState.textContent = "Enter a valid JSON object before sending.";
+    payload.focus();
+    return;
+  }
   sendState.textContent = "Sending…";
   const button = event.submitter;
   button.disabled = true;
