@@ -1,6 +1,15 @@
 "use strict";
 const input = document.querySelector("#event-id");
 const payload = document.querySelector("#payload");
+const payloadSize = document.querySelector("#payload-size");
+const maxPayloadBytes = 16 * 1024;
+const encoder = new TextEncoder();
+function payloadBytes() { return encoder.encode(payload.value).byteLength; }
+function showPayloadSize() {
+  const bytes = payloadBytes();
+  payloadSize.textContent = bytes + " / " + maxPayloadBytes + " bytes" +
+    (bytes > maxPayloadBytes ? " (over limit)" : "");
+}
 const sendState = document.querySelector("#send-state");
 const inboxState = document.querySelector("#inbox-state");
 const events = document.querySelector("#events");
@@ -9,6 +18,8 @@ function newId() {
 }
 newId();
 payload.value = JSON.stringify({type: "order.created", order_id: "demo-123"}, null, 2);
+payload.addEventListener("input", showPayloadSize);
+showPayloadSize();
 document.querySelector("#new-id").onclick = newId;
 const idFilter = document.querySelector("#filter-id");
 const duplicatesOnly = document.querySelector("#filter-duplicates");
@@ -106,7 +117,7 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     return;
   }
   // Match the server’s limit using UTF-8 bytes, not JavaScript characters.
-  if (new TextEncoder().encode(payload.value).byteLength > 16 * 1024) {
+  if (payloadBytes() > maxPayloadBytes) {
     sendState.textContent = "Payload must be 16 KiB or smaller. Nothing was sent.";
     payload.focus();
     return;

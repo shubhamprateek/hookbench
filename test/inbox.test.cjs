@@ -23,7 +23,7 @@ test("filters combine, do not refetch, and persist across refresh",async()=>{
   {id:"Refund-A",attempts:3,payload:{id:"demo"}}
  ];
  await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
-  document:{querySelector:get,createElement:()=>new Element()},
+  TextEncoder, document:{querySelector:get,createElement:()=>new Element()},
   crypto:{getRandomValues:v=>v},
   fetch:async()=>{calls++;return {ok:!failed,json:async()=>({events})};}
  });
@@ -86,7 +86,7 @@ test("older refresh responses and errors cannot overwrite the newest result", as
  }
  const pending = [];
  const first = vm.runInNewContext(readFileSync("web/app.js", "utf8"), {
-  document: {querySelector: control, createElement: () => new Element()},
+  TextEncoder, document: {querySelector: control, createElement: () => new Element()},
   crypto: {getRandomValues: v => v},
   fetch: () => new Promise(resolve => pending.push(resolve))
  });
@@ -144,7 +144,7 @@ test("matches top-level string event types case-insensitively with the duplicate
   {id:"demo-d",attempts:1,payload:{type:"<synthetic>"}}
  ];
  await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
-  document:{querySelector:get,createElement:()=>new Element()},
+  TextEncoder, document:{querySelector:get,createElement:()=>new Element()},
   crypto:{getRandomValues:v=>v},
   fetch:async()=>({ok:true,json:async()=>({events})})
  });
@@ -179,7 +179,7 @@ test("clear filters restores the inbox locally and focuses the search",async()=>
   return elements.get(id);
  };
  await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
-  document:{querySelector:get,createElement:()=>new Element()},
+  TextEncoder, document:{querySelector:get,createElement:()=>new Element()},
   crypto:{getRandomValues:v=>v},
   fetch:async()=>{calls++;return {ok:true,json:async()=>({events:[
    {id:"first",attempts:1,payload:{type:"order.created"}},
@@ -212,7 +212,7 @@ test("invalid test payloads stay in the editor without making a request", async 
   const elements = new Map(), requests = [];
   function get(id) {
     if (!elements.has(id)) elements.set(id, {
-      value: "", addEventListener(){}, replaceChildren(){}, focus(){this.focused = true;}
+      value: "", listeners: {}, addEventListener(name, fn){this.listeners[name] = fn;}, replaceChildren(){}, focus(){this.focused = true;}
     });
     return elements.get(id);
   }
@@ -224,7 +224,8 @@ test("invalid test payloads stay in the editor without making a request", async 
       return {ok: true, json: async () => options ? {duplicate: false} : {events: []}};
     }
   });
-  const payload = get("#payload"), button = {disabled: false};
+  const payload = get("#payload"), size = get("#payload-size"), button = {disabled: false};
+  assert.equal(size.textContent, new TextEncoder().encode(payload.value).byteLength + " / 16384 bytes");
   const submit = () => get("#event-form").onsubmit({preventDefault(){}, submitter: button});
   for (const invalid of ['{"type":', '[]', 'null', '42', '"event"']) {
     payload.value = invalid;
@@ -240,11 +241,16 @@ test("invalid test payloads stay in the editor without making a request", async 
   const oversized = exact.replace("a","€");
   assert.equal(oversized.length,exact.length);
   payload.value = oversized;
+  payload.listeners.input();
+  assert.equal(size.textContent, "16386 / 16384 bytes (over limit)");
+  assert.equal(requests.length, 1);
   await submit();
   assert.equal(requests.length,1);
   assert.equal(payload.value,oversized);
   assert.match(get("#send-state").textContent,/16 KiB or smaller/);
   payload.value = exact;
+  payload.listeners.input();
+  assert.equal(size.textContent, "16384 / 16384 bytes");
   await submit();
   assert.equal(requests.length, 3);
   assert.equal(requests[1].options.method, "POST");
