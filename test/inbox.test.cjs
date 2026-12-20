@@ -266,3 +266,38 @@ test("invalid test payloads stay in the editor without making a request", async 
   assert.match(get("#send-state").textContent, /Event stored/);
   assert.equal(button.disabled, false);
 });
+
+test("refresh restores focus to the same event summary or the filter if the event is gone",async()=>{
+ let rows=[{id:"demo-a",attempts:1,payload:{}},{id:"demo-b",attempts:1,payload:{}}];
+ const controls=new Map();
+ const doc={querySelector:get,createElement:()=>new Element()};
+ class Element {
+  constructor(){this.children=[];this.events={};this.value="";}
+  addEventListener(name,fn){this.events[name]=fn;}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+  get firstElementChild(){return this.children[0];}
+  focus(){doc.activeElement=this;}
+ }
+ function get(id){
+  if(!controls.has(id))controls.set(id,new Element());
+  return controls.get(id);
+ }
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:doc,crypto:{getRandomValues:v=>v},
+  fetch:async()=>({ok:true,json:async()=>({events:rows})})
+ });
+ const summary=()=>get("#events").children.find(card=>card.firstElementChild.textContent.startsWith("demo-a ·")).firstElementChild;
+ const original=summary();
+ original.focus();
+ rows=[rows[1],{...rows[0],attempts:2}];
+ await get("#refresh").onclick();
+ assert.notEqual(summary(),original);
+ assert.equal(doc.activeElement,summary(),"restore the focused summary by event ID");
+ rows=rows.slice(0,1);
+ await get("#refresh").onclick();
+ assert.equal(doc.activeElement,get("#filter-id"),"missing event returns focus to the filter");
+ get("#refresh").focus();
+ await get("#refresh").onclick();
+ assert.equal(doc.activeElement,get("#refresh"),"do not steal focus from outside the inbox");
+});

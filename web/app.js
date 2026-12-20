@@ -44,7 +44,10 @@ function renderInbox() {
   );
   // Capture native details state before replacing rows. A filter can hide an
   // open event without resetting it, but only keep state for the current inbox.
+  const focused = document.activeElement;
+  let focusedId = null;
   for (const [id, card] of visibleCards) {
+    if (focused && focused === card.firstElementChild) focusedId = id;
     if (card.open) expandedIds.add(id);
     else expandedIds.delete(id);
   }
@@ -77,6 +80,10 @@ function renderInbox() {
     code.textContent = JSON.stringify(record.payload, null, 2);
     card.append(title, timestamp, code);
     events.append(card);
+  }
+  if (focusedId !== null) {
+    const replacement = visibleCards.get(focusedId)?.firstElementChild;
+    (replacement || idFilter).focus();
   }
 }
 idFilter.addEventListener("input", renderInbox);
