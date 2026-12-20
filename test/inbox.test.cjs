@@ -93,8 +93,11 @@ test("older refresh responses and errors cannot overwrite the newest result", as
  const respond = (index, id) => pending[index]({
   ok: true, json: async () => ({events: [{id, attempts: 1, payload: {}}]})
  });
+ const refreshStatus = control("#refresh-state");
+ assert.equal(refreshStatus.textContent, "Loading inbox…");
  respond(0, "initial");
  await first;
+ assert.equal(refreshStatus.textContent, "");
 
  const refresh = control("#refresh").onclick;
  const older = refresh();
@@ -108,10 +111,14 @@ test("older refresh responses and errors cannot overwrite the newest result", as
 
  const earlierFailure = refresh();
  const latestSuccess = refresh();
- respond(4, "latest");
- await latestSuccess;
+ assert.equal(refreshStatus.textContent, "Refreshing inbox…");
+ assert.match(shown(), /^newest /, "keep the last loaded cards while refreshing");
  pending[3]({ok: false});
  await earlierFailure;
+ assert.equal(refreshStatus.textContent, "Refreshing inbox…", "an older response cannot clear the state");
+ respond(4, "latest");
+ await latestSuccess;
+ assert.equal(refreshStatus.textContent, "");
  assert.match(shown(), /^latest /);
  assert.doesNotMatch(control("#inbox-state").textContent, /Could not refresh/);
 
@@ -119,6 +126,7 @@ test("older refresh responses and errors cannot overwrite the newest result", as
  const latestFailure = refresh();
  pending[6]({ok: false});
  await latestFailure;
+ assert.equal(refreshStatus.textContent, "");
  respond(5, "outdated");
  await earlierSuccess;
  assert.match(shown(), /^latest /);

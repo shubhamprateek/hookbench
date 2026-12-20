@@ -27,6 +27,7 @@ const clearFilters = document.querySelector("#clear-filters");
 let records = null;
 let inboxError = "";
 let refreshVersion = 0;
+const refreshState = document.querySelector("#refresh-state");
 const expandedIds = new Set();
 let visibleCards = new Map();
 function eventType(record) {
@@ -90,6 +91,7 @@ async function loadInbox() {
   // A manual refresh and post-submission refresh can overlap. Only the latest
   // request may replace the visible inbox or show a refresh error.
   const version = ++refreshVersion;
+  refreshState.textContent = records === null ? "Loading inbox…" : "Refreshing inbox…";
   try {
     const response = await fetch("/api/events");
     if (!response.ok) throw Error();
@@ -103,6 +105,8 @@ async function loadInbox() {
     inboxError = "Could not refresh the inbox.";
     if (records === null) inboxState.textContent = inboxError;
     else renderInbox();
+  } finally {
+    if (version === refreshVersion) refreshState.textContent = "";
   }
 }
 document.querySelector("#refresh").onclick = loadInbox;
