@@ -119,6 +119,12 @@ async function loadInbox() {
 document.querySelector("#refresh").onclick = loadInbox;
 document.querySelector("#event-form").onsubmit = async (event) => {
   event.preventDefault();
+  const eventId = input.value;
+  if (eventId.length < 1 || eventId.length > 128 || /[^a-zA-Z0-9._:-]/.test(eventId)) {
+    sendState.textContent = "Use 1–128 letters, digits, dots, underscores, colons, or hyphens for the event ID.";
+    input.focus();
+    return;
+  }
   try {
     const value = JSON.parse(payload.value);
     if (value === null || typeof value !== "object" || Array.isArray(value)) throw Error();
@@ -139,7 +145,7 @@ document.querySelector("#event-form").onsubmit = async (event) => {
   try {
     const response = await fetch("/api/events", {
       method: "POST",
-      headers: {"Content-Type": "application/json", "X-Event-Id": input.value},
+      headers: {"Content-Type": "application/json", "X-Event-Id": eventId},
       body: payload.value
     });
     const result = await response.json();

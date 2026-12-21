@@ -13,7 +13,8 @@
   <section aria-labelledby="send-title"><h2 id="send-title">Send a test event</h2>
     <form id="event-form">
       <label for="event-id">Event ID</label>
-      <input id="event-id" required maxlength="128" autocomplete="off">
+      <input id="event-id" required maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="event-id-rules">
+      <p id="event-id-rules">Use letters, digits, dots, underscores, colons, or hyphens.</p>
       <label for="payload">JSON payload</label>
       <textarea id="payload" rows="5" required spellcheck="false" aria-describedby="payload-size"></textarea>
       <p id="payload-size">Maximum payload: 16 KiB.</p>

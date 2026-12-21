@@ -301,3 +301,37 @@ test("refresh restores focus to the same event summary or the filter if the even
  await get("#refresh").onclick();
  assert.equal(doc.activeElement,get("#refresh"),"do not steal focus from outside the inbox");
 });
+
+test("validates event IDs before sending and preserves the exact accepted ID",async()=>{
+ const controls=new Map(), posted=[];
+ function get(id){
+  if(!controls.has(id))controls.set(id,{
+   value:"",addEventListener(){},replaceChildren(){},focus(){this.focused=true;}
+  });
+  return controls.get(id);
+ }
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:{querySelector:get},crypto:{getRandomValues:v=>v},
+  fetch:async(url,options)=>{
+   if(options)posted.push(options);
+   return {ok:true,json:async()=>options?{duplicate:false}:{events:[]}};
+  }
+ });
+ const id=get("#event-id"), payload=get("#payload");
+ const before=payload.value;
+ const submit=()=>get("#event-form").onsubmit({preventDefault(){},submitter:{disabled:false}});
+ for(const value of ["","demo id","demo/123","café","demo\n","x".repeat(129)]){
+  id.value=value;
+  await submit();
+  assert.equal(posted.length,0,"invalid ID should not reach the API");
+  assert.equal(id.value,value);
+  assert.equal(id.focused,true);
+  assert.match(get("#send-state").textContent,/1–128/);
+  assert.equal(payload.value,before);
+ }
+ id.value="Demo_1:v2.item-6";
+ await submit();
+ assert.equal(posted.length,1);
+ assert.equal(posted[0].headers["X-Event-Id"],id.value);
+ assert.equal(posted[0].body,before);
+});
