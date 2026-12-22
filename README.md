@@ -43,3 +43,5 @@ node --test test/*.test.cjs
 ```
 
 The inbox search matches event IDs and a top-level string `type` in the original payload. It combines with **Duplicate deliveries only** and checks the latest 50 distinct events, not the entire history.
+
+Send feedback identifies the submitted event ID even if you edit the next event while a request is pending.

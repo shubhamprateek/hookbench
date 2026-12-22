@@ -142,7 +142,7 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     payload.focus();
     return;
   }
-  sendState.textContent = "Sending…";
+  sendState.textContent = "Sending event: " + eventId + "…";
   sending = true;
   sendButton.disabled = true;
   try {
@@ -153,7 +153,9 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.error || "Submission failed");
-    sendState.textContent = result.duplicate ? "Duplicate recorded. The first payload was kept." : "Event stored. Send again to try deduplication.";
+    sendState.textContent = result.duplicate
+      ? "Duplicate recorded: " + eventId + ". The first payload was kept."
+      : "Event stored: " + eventId + ". Send the same ID again to try deduplication.";
     await loadInbox();
   } catch (error) {
     sendState.textContent = error.message;

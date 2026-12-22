@@ -373,3 +373,40 @@ test("keeps one test event in flight even when the form has no submitter", async
   assert.equal(get("#send-event").disabled,false);
   assert.match(get("#send-state").textContent,/Duplicate recorded/);
 });
+
+test("send feedback identifies the submitted event even if the editor changes", async () => {
+  const controls = new Map(), posts = [];
+  let finish;
+  function get(id) {
+    if (!controls.has(id)) controls.set(id,{
+      value:"", addEventListener(){}, replaceChildren(){}, focus(){}
+    });
+    return controls.get(id);
+  }
+  await vm.runInNewContext(readFileSync("web/app.js", "utf8"),{
+    TextEncoder,document:{querySelector:get},crypto:{getRandomValues:v=>v},
+    fetch:async (_url, options) => {
+      if (!options) return {ok:true,json:async()=>({events:[]})};
+      posts.push(options);
+      return new Promise(resolve => {finish=resolve;});
+    }
+  });
+  const submit = () => get("#event-form").onsubmit({preventDefault(){},submitter:null});
+  const id=get("#event-id"), payload=get("#payload"), status=get("#send-state");
+  id.value="demo-original";
+  const first=submit();
+  assert.match(status.textContent,/demo-original/);
+  id.value="demo-next";
+  payload.value='{"type":"demo.next"}';
+  finish({ok:true,json:async()=>({id:"demo-original",duplicate:false})});
+  await first;
+  assert.match(status.textContent,/Event stored: demo-original/);
+  assert.equal(id.value,"demo-next");
+  assert.equal(payload.value,'{"type":"demo.next"}');
+  const second=submit();
+  finish({ok:true,json:async()=>({id:"demo-next",duplicate:true})});
+  await second;
+  assert.match(status.textContent,/Duplicate recorded: demo-next/);
+  assert.equal(posts[0].headers["X-Event-Id"],"demo-original");
+  assert.equal(posts[1].headers["X-Event-Id"],"demo-next");
+});
