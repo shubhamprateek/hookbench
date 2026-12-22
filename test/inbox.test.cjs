@@ -232,7 +232,8 @@ test("invalid test payloads stay in the editor without making a request", async 
       return {ok: true, json: async () => options ? {duplicate: false} : {events: []}};
     }
   });
-  const payload = get("#payload"), size = get("#payload-size"), button = {disabled: false};
+  const payload = get("#payload"), size = get("#payload-size"), button = get("#send-event");
+  button.disabled = false;
   assert.equal(size.textContent, new TextEncoder().encode(payload.value).byteLength + " / 16384 bytes");
   const submit = () => get("#event-form").onsubmit({preventDefault(){}, submitter: button});
   for (const invalid of ['{"type":', '[]', 'null', '42', '"event"']) {
@@ -334,4 +335,41 @@ test("validates event IDs before sending and preserves the exact accepted ID",as
  assert.equal(posted.length,1);
  assert.equal(posted[0].headers["X-Event-Id"],id.value);
  assert.equal(posted[0].body,before);
+});
+
+test("keeps one test event in flight even when the form has no submitter", async () => {
+  const controls = new Map(), posts = [];
+  let finish;
+  function get(id) {
+    if (!controls.has(id)) controls.set(id,{
+      value:"", addEventListener(){}, replaceChildren(){}, focus(){}
+    });
+    return controls.get(id);
+  }
+  await vm.runInNewContext(readFileSync("web/app.js", "utf8"),{
+    TextEncoder,document:{querySelector:get},crypto:{getRandomValues:v=>v},
+    fetch:async (_url, options) => {
+      if (!options) return {ok:true,json:async()=>({events:[]})};
+      posts.push(options);
+      return new Promise(resolve => { finish = resolve; });
+    }
+  });
+  const submit = () => get("#event-form").onsubmit({preventDefault(){},submitter:null});
+  const first = submit();
+  const firstResult = first.then(() => null, error => error);
+  assert.equal(posts.length,1,"submission without an explicit submitter must work");
+  assert.equal(get("#send-event").disabled,true);
+  const overlapping=submit();
+  assert.equal(posts.length,1);
+  await overlapping;
+  finish({ok:false,json:async()=>({error:"Try again"})});
+  assert.equal(await firstResult,null);
+  assert.equal(get("#send-event").disabled,false);
+  assert.equal(get("#send-state").textContent,"Try again");
+  const retry=submit();
+  assert.equal(posts.length,2,"deliberate retries still work after completion");
+  finish({ok:true,json:async()=>({duplicate:true})});
+  await retry;
+  assert.equal(get("#send-event").disabled,false);
+  assert.match(get("#send-state").textContent,/Duplicate recorded/);
 });

@@ -117,8 +117,11 @@ async function loadInbox() {
   }
 }
 document.querySelector("#refresh").onclick = loadInbox;
+const sendButton = document.querySelector("#send-event");
+let sending = false;
 document.querySelector("#event-form").onsubmit = async (event) => {
   event.preventDefault();
+  if (sending) return;
   const eventId = input.value;
   if (eventId.length < 1 || eventId.length > 128 || /[^a-zA-Z0-9._:-]/.test(eventId)) {
     sendState.textContent = "Use 1–128 letters, digits, dots, underscores, colons, or hyphens for the event ID.";
@@ -140,8 +143,8 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     return;
   }
   sendState.textContent = "Sending…";
-  const button = event.submitter;
-  button.disabled = true;
+  sending = true;
+  sendButton.disabled = true;
   try {
     const response = await fetch("/api/events", {
       method: "POST",
@@ -155,7 +158,8 @@ document.querySelector("#event-form").onsubmit = async (event) => {
   } catch (error) {
     sendState.textContent = error.message;
   } finally {
-    button.disabled = false;
+    sending = false;
+    sendButton.disabled = false;
   }
 };
 loadInbox();
