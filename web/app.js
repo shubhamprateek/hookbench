@@ -94,6 +94,17 @@ clearFilters.onclick = () => {
   idFilter.focus();
   renderInbox();
 };
+function validInbox(nextRecords) {
+  if (!Array.isArray(nextRecords) || nextRecords.length > 50) return false;
+  const ids = new Set();
+  for (const row of nextRecords) {
+    if (!row || typeof row.id !== "string" || row.id.length === 0 || ids.has(row.id) ||
+        !Number.isSafeInteger(row.attempts) || row.attempts < 1 ||
+        (row.received != null && typeof row.received !== "string")) return false;
+    ids.add(row.id);
+  }
+  return true;
+}
 async function loadInbox() {
   // A manual refresh and post-submission refresh can overlap. Only the latest
   // request may replace the visible inbox or show a refresh error.
@@ -104,6 +115,7 @@ async function loadInbox() {
     if (!response.ok) throw Error();
     const {events: nextRecords} = await response.json();
     if (version !== refreshVersion) return;
+    if (!validInbox(nextRecords)) throw Error("Invalid inbox response");
     records = nextRecords;
     inboxError = "";
     renderInbox();

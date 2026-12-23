@@ -410,3 +410,38 @@ test("send feedback identifies the submitted event even if the editor changes", 
   assert.equal(posts[0].headers["X-Event-Id"],"demo-original");
   assert.equal(posts[1].headers["X-Event-Id"],"demo-next");
 });
+
+test("malformed refresh responses do not discard the last good inbox", async () => {
+ const controls=new Map();
+ class Element {
+  constructor(){this.value="";this.children=[];}
+  addEventListener(){}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+ }
+ const get=id=>{
+  if(!controls.has(id))controls.set(id,new Element());
+  return controls.get(id);
+ };
+ let response={events:[{id:"synthetic-good",attempts:1,payload:{}}]};
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:{querySelector:get,createElement:()=>new Element()},
+  crypto:{getRandomValues:v=>v},
+  fetch:async()=>({ok:true,json:async()=>response})
+ });
+ const current=()=>get("#events").children.map(card=>card.children[0].textContent);
+ for(const bad of [null,{}, {events:null}, {events:[{id:null,attempts:1,payload:{}}]},
+  {events:[{id:"bad-count",attempts:0,payload:{}}]},
+  {events:[{id:"same",attempts:1,payload:{}},{id:"same",attempts:2,payload:{}}]},
+  {events:[{id:"bad-time",attempts:1,received:{},payload:{}}]}]){
+  response=bad;
+  await get("#refresh").onclick();
+  assert.deepEqual(current(),["synthetic-good · 1 delivery"]);
+  assert.match(get("#inbox-state").textContent,/Showing last loaded inbox/);
+  assert.equal(get("#refresh-state").textContent,"");
+ }
+ response={events:[{id:"synthetic-next",attempts:2,payload:{}}]};
+ await get("#refresh").onclick();
+ assert.deepEqual(current(),["synthetic-next · 2 deliveries"]);
+ assert.doesNotMatch(get("#inbox-state").textContent,/Could not refresh/);
+});
