@@ -445,3 +445,49 @@ test("malformed refresh responses do not discard the last good inbox", async () 
  assert.deepEqual(current(),["synthetic-next · 2 deliveries"]);
  assert.doesNotMatch(get("#inbox-state").textContent,/Could not refresh/);
 });
+
+test("reuse an inbox event ID without sending or changing the payload draft", async()=>{
+ const controls=new Map(),posts=[];
+ let rows=[
+  {id:"sample:order-1",attempts:2,payload:{type:"original"}},
+  {id:"legacy invalid/id",attempts:1,payload:{}}
+ ];
+ const doc={querySelector:get,createElement:()=>new Element()};
+ class Element {
+  constructor(){this.value="";this.children=[];this.events={};}
+  addEventListener(name,fn){this.events[name]=fn;}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+  get firstElementChild(){return this.children[0];}
+  focus(){doc.activeElement=this;}
+ }
+ function get(id){if(!controls.has(id))controls.set(id,new Element());return controls.get(id);}
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:doc,crypto:{getRandomValues:v=>v},
+  fetch:async(_url,options)=>{
+   if(options)posts.push(options);
+   return {ok:true,json:async()=>options?{duplicate:true}:{events:rows}};
+  }
+ });
+ const editor=get("#payload"),id=get("#event-id");
+ editor.value='{"type":"unsent.synthetic","count":9007199254740993}';
+ const draft=editor.value;
+ const reuse=()=>get("#events").children[0].children.find(node=>node.textContent==="Use ID in editor");
+ assert.ok(reuse(),"valid ID has a reuse action");
+ assert.equal(get("#events").children[1].children.some(node=>node.textContent==="Use ID in editor"),false);
+ reuse().focus();
+ rows=[{...rows[0],attempts:3},rows[1]];
+ await get("#refresh").onclick();
+ assert.equal(doc.activeElement,reuse(),"keyboard focus survives refresh");
+ reuse().onclick();
+ assert.equal(posts.length,0);
+ assert.equal(id.value,"sample:order-1");
+ assert.equal(editor.value,draft);
+ assert.equal(doc.activeElement,id);
+ assert.match(get("#send-state").textContent,/Payload unchanged/);
+ await get("#event-form").onsubmit({preventDefault(){}});
+ assert.equal(posts.length,1);
+ assert.equal(posts[0].headers["X-Event-Id"],"sample:order-1");
+ assert.equal(posts[0].body,draft);
+ assert.match(get("#send-state").textContent,/Duplicate recorded: sample:order-1/);
+});

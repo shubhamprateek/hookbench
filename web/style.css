@@ -25,3 +25,5 @@ pre { white-space:pre-wrap; }
 .filter-toggle input { width:1.15rem; height:1.15rem; margin:0; padding:0; accent-color:#81efd7; }
 
 #refresh-state:empty, #inbox-state:empty { margin:0; }
+
+.reuse-id { margin-top:.25rem; }

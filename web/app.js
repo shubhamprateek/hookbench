@@ -30,6 +30,10 @@ let refreshVersion = 0;
 const refreshState = document.querySelector("#refresh-state");
 const expandedIds = new Set();
 let visibleCards = new Map();
+let reuseButtons = new Map();
+function validEventId(id) {
+  return id.length >= 1 && id.length <= 128 && !/[^a-zA-Z0-9._:-]/.test(id);
+}
 function eventType(record) {
   return typeof record.payload?.type === "string" ? record.payload.type.trim() : "";
 }
@@ -46,8 +50,13 @@ function renderInbox() {
   // open event without resetting it, but only keep state for the current inbox.
   const focused = document.activeElement;
   let focusedId = null;
+  let focusedReuse = false;
   for (const [id, card] of visibleCards) {
     if (focused && focused === card.firstElementChild) focusedId = id;
+    else if (focused && focused === reuseButtons.get(id)) {
+      focusedId = id;
+      focusedReuse = true;
+    }
     if (card.open) expandedIds.add(id);
     else expandedIds.delete(id);
   }
@@ -56,6 +65,7 @@ function renderInbox() {
     if (!inboxIds.has(id)) expandedIds.delete(id);
   }
   visibleCards = new Map();
+  reuseButtons = new Map();
   events.replaceChildren();
   const label = active ? matching.length + " of " + records.length + " recent events match."
     : records.length ? "Most recent " + records.length + " distinct events." : "No events yet.";
@@ -78,11 +88,26 @@ function renderInbox() {
       ? "First received " + received.toLocaleString() : "First received time unavailable";
     const code = document.createElement("pre");
     code.textContent = JSON.stringify(record.payload, null, 2);
-    card.append(title, timestamp, code);
+    card.append(title, timestamp);
+    if (validEventId(record.id)) {
+      const reuse = document.createElement("button");
+      reuse.type = "button";
+      reuse.className = "secondary reuse-id";
+      reuse.textContent = "Use ID in editor";
+      reuse.ariaLabel = "Use event ID " + record.id + " in editor";
+      reuse.onclick = () => {
+        input.value = record.id;
+        if (!sending) sendState.textContent = "Loaded ID: " + record.id + ". Payload unchanged. Send event to test duplicate handling.";
+        input.focus();
+      };
+      reuseButtons.set(record.id, reuse);
+      card.append(reuse);
+    }
+    card.append(code);
     events.append(card);
   }
   if (focusedId !== null) {
-    const replacement = visibleCards.get(focusedId)?.firstElementChild;
+    const replacement = focusedReuse ? reuseButtons.get(focusedId) : visibleCards.get(focusedId)?.firstElementChild;
     (replacement || idFilter).focus();
   }
 }
@@ -135,7 +160,7 @@ document.querySelector("#event-form").onsubmit = async (event) => {
   event.preventDefault();
   if (sending) return;
   const eventId = input.value;
-  if (eventId.length < 1 || eventId.length > 128 || /[^a-zA-Z0-9._:-]/.test(eventId)) {
+  if (!validEventId(eventId)) {
     sendState.textContent = "Use 1–128 letters, digits, dots, underscores, colons, or hyphens for the event ID.";
     input.focus();
     return;

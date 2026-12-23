@@ -48,3 +48,7 @@ Send feedback identifies the submitted event ID even if you edit the next event 
 
 An incomplete or malformed refresh response leaves the last successfully loaded
 inbox in place. Refresh again to recover when the server is available.
+
+Open an event and choose **Use ID in editor** to prepare a duplicate-delivery
+experiment. This copies only the existing ID into the form, leaves the current
+JSON draft untouched, and sends nothing until you choose **Send event**.
