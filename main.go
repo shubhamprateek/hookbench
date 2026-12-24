@@ -19,6 +19,7 @@ import (
 	"os"
 	"regexp"
 	"time"
+	"unicode/utf8"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -36,10 +37,11 @@ var assets = map[string]struct{ file, mime string }{
 }
 
 type event struct {
-	ID       string          `json:"id"`
-	Received string          `json:"received"`
-	Payload  json.RawMessage `json:"payload"`
-	Attempts int             `json:"attempts"`
+	ID          string          `json:"id"`
+	Received    string          `json:"received"`
+	Payload     json.RawMessage `json:"payload"`
+	PayloadText string          `json:"payload_text,omitempty"`
+	Attempts    int             `json:"attempts"`
 }
 
 func openStore(path string) (*sql.DB, error) {
@@ -75,6 +77,11 @@ func inbox(ctx context.Context, db *sql.DB) ([]event, error) {
 			return nil, err
 		}
 		e.Payload = json.RawMessage(payload)
+		// Keep the original JSON text separate from the structured legacy field.
+		// JSON string encoding is lossless for valid UTF-8 storage.
+		if utf8.ValidString(payload) {
+			e.PayloadText = payload
+		}
 		events = append(events, e)
 	}
 	return events, rows.Err()

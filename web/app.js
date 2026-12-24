@@ -86,8 +86,12 @@ function renderInbox() {
     const received = new Date(record.received);
     timestamp.textContent = Number.isFinite(received.getTime())
       ? "First received " + received.toLocaleString() : "First received time unavailable";
+    const payloadLabel = document.createElement("p");
+    const hasStoredText = typeof record.payload_text === "string";
+    payloadLabel.textContent = hasStoredText ? "Stored JSON text" : "Parsed JSON (original text unavailable)";
     const code = document.createElement("pre");
-    code.textContent = JSON.stringify(record.payload, null, 2);
+    // Reading the parsed object can round large integers and discard duplicate keys.
+    code.textContent = hasStoredText ? record.payload_text : JSON.stringify(record.payload, null, 2);
     card.append(title, timestamp);
     if (validEventId(record.id)) {
       const reuse = document.createElement("button");
@@ -103,7 +107,7 @@ function renderInbox() {
       reuseButtons.set(record.id, reuse);
       card.append(reuse);
     }
-    card.append(code);
+    card.append(payloadLabel, code);
     events.append(card);
   }
   if (focusedId !== null) {
@@ -125,7 +129,8 @@ function validInbox(nextRecords) {
   for (const row of nextRecords) {
     if (!row || typeof row.id !== "string" || row.id.length === 0 || ids.has(row.id) ||
         !Number.isSafeInteger(row.attempts) || row.attempts < 1 ||
-        (row.received != null && typeof row.received !== "string")) return false;
+        (row.received != null && typeof row.received !== "string") ||
+        (row.payload_text !== undefined && (typeof row.payload_text !== "string" || !row.payload_text.length))) return false;
     ids.add(row.id);
   }
   return true;

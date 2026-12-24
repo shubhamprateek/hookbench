@@ -113,3 +113,40 @@ func TestInputValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalPayloadTextPreservesNumbersWhitespaceAndFirstDelivery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.sqlite3")
+	original := " {\n  \"type\": \"order.created\", \"int\": 9007199254740993, \"decimal\": 1.2300, \"a\": 1, \"a\": 2\n}\n"
+	url, stop := start(t, path)
+	if status, body := hit(t, url, "POST", "/api/events", original, "precision-demo", true); status != 201 {
+		stop()
+		t.Fatalf("first event: %d %s", status, body)
+	}
+	if status, body := hit(t, url, "POST", "/api/events", `{"replacement":true}`, "precision-demo", true); status != 200 {
+		stop()
+		t.Fatalf("duplicate: %d %s", status, body)
+	}
+	stop()
+
+	url, stop = start(t, path)
+	defer stop()
+	status, body := hit(t, url, "GET", "/api/events", "", "", true)
+	var reply struct {
+		Events []struct {
+			ID          string          `json:"id"`
+			Attempts    int             `json:"attempts"`
+			Payload     json.RawMessage `json:"payload"`
+			PayloadText string          `json:"payload_text"`
+		} `json:"events"`
+	}
+	if status != 200 || json.Unmarshal(body, &reply) != nil || len(reply.Events) != 1 {
+		t.Fatalf("inbox: %d %s", status, body)
+	}
+	e := reply.Events[0]
+	if e.ID != "precision-demo" || e.Attempts != 2 || e.PayloadText != original {
+		t.Fatalf("original payload text not preserved: %+v", e)
+	}
+	if !bytes.Contains(e.Payload, []byte("9007199254740993")) {
+		t.Fatalf("existing structured payload changed: %s", e.Payload)
+	}
+}

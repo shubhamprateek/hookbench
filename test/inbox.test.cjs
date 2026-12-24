@@ -491,3 +491,41 @@ test("reuse an inbox event ID without sending or changing the payload draft", as
  assert.equal(posts[0].body,draft);
  assert.match(get("#send-state").textContent,/Duplicate recorded: sample:order-1/);
 });
+
+test("inbox shows original JSON text without rounding large IDs or reformatting duplicate keys",async()=>{
+ const controls=new Map();
+ class Element{
+  constructor(){this.value="";this.children=[];this.events={};}
+  addEventListener(type,fn){this.events[type]=fn;}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+ }
+ const get=id=>{
+  if(!controls.has(id))controls.set(id,new Element());
+  return controls.get(id);
+ };
+ const original=' {\n  "type": "order.created", "id":9007199254740993, "decimal":1.2300, "x":1, "x":2, "text":"<script>"\n}\n';
+ let rows=[
+  {id:"precision-demo",attempts:2,payload:JSON.parse(original),payload_text:original},
+  {id:"older-server",attempts:1,payload:{type:"legacy"}}
+ ];
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:{querySelector:get,createElement:()=>new Element()},
+  crypto:{getRandomValues:v=>v},
+  fetch:async()=>({ok:true,json:async()=>({events:rows})})
+ });
+ const cards=()=>get("#events").children;
+ assert.equal(cards()[0].children.at(-1).textContent,original);
+ assert.equal(cards()[0].children.at(-2).textContent,"Stored JSON text");
+ assert.equal(cards()[0].children.at(-1).innerHTML,undefined,"payload remains text, not markup");
+ assert.match(cards()[1].children.at(-2).textContent,/Parsed JSON/);
+ assert.equal(cards()[1].children.at(-1).textContent,JSON.stringify(rows[1].payload,null,2));
+ get("#filter-id").value="ORDER.CREATED";
+ get("#filter-id").events.input();
+ assert.equal(cards().length,1);
+ assert.equal(cards()[0].children.at(-1).textContent,original);
+ rows=[{id:"bad-refresh",attempts:1,payload:{},payload_text:123}];
+ await get("#refresh").onclick();
+ assert.match(get("#inbox-state").textContent,/Showing last loaded inbox/);
+ assert.equal(cards()[0].children.at(-1).textContent,original);
+});

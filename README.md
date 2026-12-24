@@ -52,3 +52,10 @@ inbox in place. Refresh again to recover when the server is available.
 Open an event and choose **Use ID in editor** to prepare a duplicate-delivery
 experiment. This copies only the existing ID into the form, leaves the current
 JSON draft untouched, and sends nothing until you choose **Send event**.
+
+The inbox displays the stored JSON text when the API supplies it, preserving
+numeric literals (including integers larger than JavaScript can represent
+exactly), whitespace and duplicate keys from the first delivery. The API still
+returns the structured `payload` for existing clients, plus optional
+`payload_text` for valid UTF-8 stored JSON. Older responses, or stored text
+that is not valid UTF-8, use a clearly labeled parsed view instead.
