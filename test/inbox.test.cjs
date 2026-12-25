@@ -580,3 +580,68 @@ test("ambiguous delivery acknowledgements never claim success or retry automatic
  await submit();
  assert.match(status.textContent,/Duplicate recorded: demo-confirmation/);
 });
+
+test("view confirmed event opens the exact inbox card without altering the draft",async()=>{
+ const controls=new Map(),requests=[];
+ let rows=[{id:"demo-original-extra",attempts:2,payload:{type:"other"}}],reply,finish;
+ const doc={querySelector:get,createElement:()=>new Element()};
+ class Element{
+  constructor(){this.value="";this.hidden=true;this.children=[];this.events={};this.checked=false;}
+  addEventListener(name,fn){this.events[name]=fn;}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+  get firstElementChild(){return this.children[0];}
+  focus(){doc.activeElement=this;}
+ }
+ function get(id){if(!controls.has(id))controls.set(id,new Element());return controls.get(id);}
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:doc,crypto:{getRandomValues:v=>v},
+  fetch:async(_url,options)=>{
+   requests.push(options);
+   if(options)return new Promise(resolve=>{finish=()=>resolve(reply);});
+   return {ok:true,status:200,json:async()=>({events:rows})};
+  }
+ });
+ const view=get("#view-confirmed"),status=get("#view-state"),id=get("#event-id"),draft=get("#payload"),filter=get("#filter-id"),dupes=get("#filter-duplicates");
+ const submit=()=>get("#event-form").onsubmit({preventDefault(){}});
+ assert.equal(view.hidden,true);
+ id.value="demo-original";
+ const sending=submit();
+ assert.equal(view.hidden,true);
+ id.value="demo-next";draft.value='{"new":true}';
+ filter.value="extra";filter.events.input();dupes.checked=true;dupes.events.change();
+ rows=[rows[0],{id:"demo-original",attempts:1,payload:{type:"stored"}}];
+ reply={ok:true,status:201,json:async()=>({id:"demo-original",duplicate:false})};
+ finish();await sending;
+ assert.equal(view.hidden,false);
+ assert.match(view.ariaLabel,/demo-original$/);
+ assert.equal(filter.value,"extra","do not alter filters on send");
+ assert.equal(dupes.checked,true);
+ const before=requests.length;
+ view.onclick();
+ assert.equal(requests.length,before,"view uses the last loaded inbox without another request");
+ assert.equal(filter.value,"");
+ assert.equal(dupes.checked,false);
+ const card=get("#events").children[1];
+ assert.equal(card.open,true);
+ assert.equal(doc.activeElement,card.firstElementChild);
+ assert.match(card.firstElementChild.textContent,/^demo-original ·/);
+ assert.equal(id.value,"demo-next");
+ assert.equal(draft.value,'{"new":true}');
+ assert.match(status.textContent,/Cleared filters/);
+ filter.value="original";filter.events.input();
+ view.onclick();
+ assert.equal(filter.value,"original","preserve filters that already show the target");
+ rows=rows.slice(0,1);
+ await get("#refresh").onclick();
+ const oldCount=requests.length;
+ view.onclick();
+ assert.equal(filter.value,"original","missing target does not clear filters");
+ assert.match(status.textContent,/not in the last loaded inbox/);
+ assert.equal(requests.length,oldCount);
+ const next=submit();
+ assert.equal(view.hidden,true,"new send hides previous confirmation");
+ reply={ok:true,status:201,json:async()=>({id:"wrong-id",duplicate:false})};
+ finish();await next;
+ assert.equal(view.hidden,true,"unconfirmed acknowledgement cannot enable view");
+});

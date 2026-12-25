@@ -65,3 +65,9 @@ new/duplicate status, the editor reports an unconfirmed delivery instead of
 claiming success. Refresh the inbox before deciding whether to retry with
 the same ID. A retry can increase the delivery count even when the first
 attempt's response was lost; the original payload remains unchanged.
+
+After a confirmed send, **View confirmed event** opens the exact ID in the
+last loaded inbox. It clears filters only when they hide that event and you
+choose the action. If the ID is no longer among the latest 50 distinct IDs (or
+the refresh failed), it reports that it is not in the loaded inbox; you can
+refresh manually. Viewing never sends a request or changes the editor.

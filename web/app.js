@@ -160,10 +160,40 @@ async function loadInbox() {
 }
 document.querySelector("#refresh").onclick = loadInbox;
 const sendButton = document.querySelector("#send-event");
+const viewConfirmed = document.querySelector("#view-confirmed");
+const viewState = document.querySelector("#view-state");
+let confirmedId = null;
+function resetConfirmation() {
+  confirmedId = null;
+  viewConfirmed.hidden = true;
+  viewState.textContent = "";
+}
+resetConfirmation();
+viewConfirmed.onclick = () => {
+  if (confirmedId === null || sending) return;
+  // The confirmation proves receipt, not that the ID is in the latest 50.
+  if (!records?.some(record => record.id === confirmedId)) {
+    viewState.textContent = confirmedId + " is not in the last loaded inbox. Refresh to check the latest 50 distinct IDs.";
+    return;
+  }
+  const cleared = !visibleCards.has(confirmedId);
+  if (cleared) {
+    idFilter.value = "";
+    duplicatesOnly.checked = false;
+    renderInbox();
+  }
+  const card = visibleCards.get(confirmedId);
+  card.open = true;
+  expandedIds.add(confirmedId);
+  card.firstElementChild.focus();
+  viewState.textContent = "Opened " + confirmedId + " in the loaded inbox." +
+    (cleared ? " Cleared filters to show it." : "");
+};
 let sending = false;
 document.querySelector("#event-form").onsubmit = async (event) => {
   event.preventDefault();
   if (sending) return;
+  resetConfirmation();
   const eventId = input.value;
   if (!validEventId(eventId)) {
     sendState.textContent = "Use 1–128 letters, digits, dots, underscores, colons, or hyphens for the event ID.";
@@ -209,6 +239,10 @@ document.querySelector("#event-form").onsubmit = async (event) => {
       ? "Duplicate recorded: " + eventId + ". The first payload was kept."
       : "Event stored: " + eventId + ". Send the same ID again to try deduplication.";
     await loadInbox();
+    confirmedId = eventId;
+    viewConfirmed.textContent = "View confirmed event: " + eventId;
+    viewConfirmed.ariaLabel = viewConfirmed.textContent;
+    viewConfirmed.hidden = false;
   } catch {
     // A lost or malformed response can follow a successful write. Never
     // automatically retry, since each accepted attempt increments the count.

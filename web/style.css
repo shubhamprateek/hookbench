@@ -27,3 +27,7 @@ pre { white-space:pre-wrap; }
 #refresh-state:empty, #inbox-state:empty { margin:0; }
 
 .reuse-id { margin-top:.25rem; }
+
+#view-state:empty { display:none; }
+#view-confirmed, #view-state { overflow-wrap:anywhere; }
+#view-confirmed { max-width:100%; }
