@@ -229,7 +229,7 @@ test("invalid test payloads stay in the editor without making a request", async 
     crypto: {getRandomValues: v => v},
     fetch: async (url, options) => {
       requests.push({url, options});
-      return {ok: true, json: async () => options ? {duplicate: false} : {events: []}};
+      return {ok: true, status: options ? 201 : 200, json: async () => options ? {id: options.headers["X-Event-Id"], duplicate: false} : {events: []}};
     }
   });
   const payload = get("#payload"), size = get("#payload-size"), button = get("#send-event");
@@ -315,7 +315,7 @@ test("validates event IDs before sending and preserves the exact accepted ID",as
   TextEncoder,document:{querySelector:get},crypto:{getRandomValues:v=>v},
   fetch:async(url,options)=>{
    if(options)posted.push(options);
-   return {ok:true,json:async()=>options?{duplicate:false}:{events:[]}};
+   return {ok:true,status:options?201:200,json:async()=>options?{id:options.headers["X-Event-Id"],duplicate:false}:{events:[]}};
   }
  });
  const id=get("#event-id"), payload=get("#payload");
@@ -362,13 +362,13 @@ test("keeps one test event in flight even when the form has no submitter", async
   const overlapping=submit();
   assert.equal(posts.length,1);
   await overlapping;
-  finish({ok:false,json:async()=>({error:"Try again"})});
+  finish({ok:false,status:400,json:async()=>({error:"Try again"})});
   assert.equal(await firstResult,null);
   assert.equal(get("#send-event").disabled,false);
   assert.equal(get("#send-state").textContent,"Try again");
   const retry=submit();
   assert.equal(posts.length,2,"deliberate retries still work after completion");
-  finish({ok:true,json:async()=>({duplicate:true})});
+  finish({ok:true,status:200,json:async()=>({id:posts.at(-1).headers["X-Event-Id"],duplicate:true})});
   await retry;
   assert.equal(get("#send-event").disabled,false);
   assert.match(get("#send-state").textContent,/Duplicate recorded/);
@@ -398,13 +398,13 @@ test("send feedback identifies the submitted event even if the editor changes", 
   assert.match(status.textContent,/demo-original/);
   id.value="demo-next";
   payload.value='{"type":"demo.next"}';
-  finish({ok:true,json:async()=>({id:"demo-original",duplicate:false})});
+  finish({ok:true,status:201,json:async()=>({id:"demo-original",duplicate:false})});
   await first;
   assert.match(status.textContent,/Event stored: demo-original/);
   assert.equal(id.value,"demo-next");
   assert.equal(payload.value,'{"type":"demo.next"}');
   const second=submit();
-  finish({ok:true,json:async()=>({id:"demo-next",duplicate:true})});
+  finish({ok:true,status:200,json:async()=>({id:"demo-next",duplicate:true})});
   await second;
   assert.match(status.textContent,/Duplicate recorded: demo-next/);
   assert.equal(posts[0].headers["X-Event-Id"],"demo-original");
@@ -466,7 +466,7 @@ test("reuse an inbox event ID without sending or changing the payload draft", as
   TextEncoder,document:doc,crypto:{getRandomValues:v=>v},
   fetch:async(_url,options)=>{
    if(options)posts.push(options);
-   return {ok:true,json:async()=>options?{duplicate:true}:{events:rows}};
+   return {ok:true,status:200,json:async()=>options?{id:options.headers["X-Event-Id"],duplicate:true}:{events:rows}};
   }
  });
  const editor=get("#payload"),id=get("#event-id");
@@ -528,4 +528,55 @@ test("inbox shows original JSON text without rounding large IDs or reformatting 
  await get("#refresh").onclick();
  assert.match(get("#inbox-state").textContent,/Showing last loaded inbox/);
  assert.equal(cards()[0].children.at(-1).textContent,original);
+});
+
+test("ambiguous delivery acknowledgements never claim success or retry automatically", async () => {
+ const controls = new Map(), requests = [];
+ const get = id => {
+   if (!controls.has(id)) controls.set(id, {value:"", addEventListener(){}, replaceChildren(){}, focus(){}});
+   return controls.get(id);
+ };
+ let reply;
+ await vm.runInNewContext(readFileSync("web/app.js", "utf8"), {
+   TextEncoder, document:{querySelector:get}, crypto:{getRandomValues:v=>v},
+   fetch: async (_url, options) => {
+     requests.push(options);
+     if (!options) return {ok:true,status:200,json:async()=>({events:[]})};
+     return reply();
+   }
+ });
+ const id=get("#event-id"), draft=get("#payload"), status=get("#send-state"), button=get("#send-event");
+ id.value="demo-confirmation";
+ draft.value='{"type":"synthetic","value":9007199254740993}';
+ const original=draft.value;
+ const submit=()=>get("#event-form").onsubmit({preventDefault(){}});
+ const mock=(body,http=201)=>()=>({ok:http>=200&&http<300,status:http,json:async()=>body});
+ for (const response of [
+   mock(null), mock({}), mock({id:"wrong-id",duplicate:false}),
+   mock({id:id.value,duplicate:"false"}), mock({id:id.value}),
+   mock({id:id.value,duplicate:true},201), mock({id:id.value,duplicate:false},200),
+   mock({id:id.value,duplicate:false},202), mock({error:"Server error"},500),
+   ()=>({ok:true,status:201,json:async()=>{throw Error("Invalid JSON");}}),
+   ()=>{throw Error("Network disconnected");}
+ ]) {
+   reply=response;
+   const before=requests.length;
+   await submit();
+   assert.equal(requests.length,before+1,"no automatic resend or refresh");
+   assert.match(status.textContent,/Could not confirm delivery for demo-confirmation/);
+   assert.match(status.textContent,/Refresh the inbox before retrying with the same ID/);
+   assert.doesNotMatch(status.textContent,/Event stored|Duplicate recorded/);
+   assert.equal(button.disabled,false);
+   assert.equal(id.value,"demo-confirmation");
+   assert.equal(draft.value,original);
+ }
+ reply=mock({error:"Invalid request"},400);
+ await submit();
+ assert.match(status.textContent,/Invalid request/);
+ reply=mock({id:id.value,duplicate:false},201);
+ await submit();
+ assert.match(status.textContent,/Event stored: demo-confirmation/);
+ reply=mock({id:id.value,duplicate:true},200);
+ await submit();
+ assert.match(status.textContent,/Duplicate recorded: demo-confirmation/);
 });

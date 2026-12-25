@@ -194,13 +194,26 @@ document.querySelector("#event-form").onsubmit = async (event) => {
       body: payload.value
     });
     const result = await response.json();
-    if (!response.ok) throw Error(result.error || "Submission failed");
+    // These are explicit rejections from the API before it stores an event.
+    if (!response.ok && [400, 401, 413, 415].includes(response.status)) {
+      sendState.textContent = typeof result?.error === "string" && result.error
+        ? result.error : "Request rejected. Check the event and try again.";
+      return;
+    }
+    // A success status alone is not proof that this event was stored. Check
+    // the ID and the exact new/duplicate acknowledgement contract.
+    if (!response.ok || result?.id !== eventId ||
+        typeof result.duplicate !== "boolean" ||
+        response.status !== (result.duplicate ? 200 : 201)) throw Error("Unconfirmed delivery");
     sendState.textContent = result.duplicate
       ? "Duplicate recorded: " + eventId + ". The first payload was kept."
       : "Event stored: " + eventId + ". Send the same ID again to try deduplication.";
     await loadInbox();
-  } catch (error) {
-    sendState.textContent = error.message;
+  } catch {
+    // A lost or malformed response can follow a successful write. Never
+    // automatically retry, since each accepted attempt increments the count.
+    sendState.textContent = "Could not confirm delivery for " + eventId +
+      ". Refresh the inbox before retrying with the same ID. The first payload may already be stored.";
   } finally {
     sending = false;
     sendButton.disabled = false;

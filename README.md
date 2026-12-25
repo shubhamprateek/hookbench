@@ -59,3 +59,9 @@ exactly), whitespace and duplicate keys from the first delivery. The API still
 returns the structured `payload` for existing clients, plus optional
 `payload_text` for valid UTF-8 stored JSON. Older responses, or stored text
 that is not valid UTF-8, use a clearly labeled parsed view instead.
+
+If a send response is lost or does not confirm the submitted ID and its
+new/duplicate status, the editor reports an unconfirmed delivery instead of
+claiming success. Refresh the inbox before deciding whether to retry with
+the same ID. A retry can increase the delivery count even when the first
+attempt's response was lost; the original payload remains unchanged.
