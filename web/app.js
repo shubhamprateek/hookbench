@@ -37,6 +37,15 @@ function validEventId(id) {
 function eventType(record) {
   return typeof record.payload?.type === "string" ? record.payload.type.trim() : "";
 }
+const countFormat = new Intl.NumberFormat();
+function describeDeliveries(rows) {
+  // Each accepted row already has a safe integer count, but their sum can
+  // exceed the safe integer range. Keep the aggregation exact.
+  const total = rows.reduce((sum, row) => sum + BigInt(row.attempts), 0n);
+  const repeats = total - BigInt(rows.length);
+  return countFormat.format(total) + (total === 1n ? " delivery, " : " deliveries, ") +
+    countFormat.format(repeats) + (repeats === 1n ? " repeat" : " repeats");
+}
 function renderInbox() {
   const query = idFilter.value.trim().toLowerCase();
   const active = query !== "" || duplicatesOnly.checked;
@@ -69,7 +78,9 @@ function renderInbox() {
   events.replaceChildren();
   const label = active ? matching.length + " of " + records.length + " recent events match."
     : records.length ? "Most recent " + records.length + " distinct events." : "No events yet.";
-  inboxState.textContent = inboxError ? inboxError + " Showing last loaded inbox. " + label : label;
+  const totals = (active ? " Matching IDs: " + describeDeliveries(matching) + "." : "") +
+    " Loaded IDs: " + describeDeliveries(records) + " (latest 50 distinct IDs at most).";
+  inboxState.textContent = (inboxError ? inboxError + " Showing last loaded inbox. " : "") + label + totals;
   for (const record of matching) {
     const card = document.createElement("details");
     card.open = expandedIds.has(record.id);

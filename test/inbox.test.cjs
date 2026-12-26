@@ -645,3 +645,49 @@ test("view confirmed event opens the exact inbox card without altering the draft
  finish();await next;
  assert.equal(view.hidden,true,"unconfirmed acknowledgement cannot enable view");
 });
+
+test("delivery totals describe only loaded and matching IDs, including exact large sums",async()=>{
+ const controls=new Map();
+ class Element{
+  constructor(){this.value="";this.checked=false;this.children=[];this.events={};}
+  addEventListener(name,fn){this.events[name]=fn;}
+  append(...children){this.children.push(...children);}
+  replaceChildren(){this.children=[];}
+  focus(){}
+ }
+ const get=id=>{if(!controls.has(id))controls.set(id,new Element());return controls.get(id);};
+ let rows=[
+  {id:"demo-a",attempts:1,payload:{type:"order.created"}},
+  {id:"demo-b",attempts:4,payload:{type:"order.updated"}},
+  {id:"demo-c",attempts:2,payload:{type:"refund.created"}}
+ ];
+ let requests=0,fail=false;
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:{querySelector:get,createElement:()=>new Element()},
+  crypto:{getRandomValues:v=>v},
+  fetch:async()=>{requests++;return {ok:!fail,json:async()=>({events:rows})};}
+ });
+ const summary=()=>get("#inbox-state").textContent;
+ const id=get("#filter-id"),dupes=get("#filter-duplicates");
+ assert.match(summary(),/Loaded IDs: 7 deliveries, 4 repeats/);
+ assert.match(summary(),/latest 50 distinct IDs at most/);
+ id.value="order";id.events.input();
+ assert.match(summary(),/Matching IDs: 5 deliveries, 3 repeats/);
+ assert.match(summary(),/Loaded IDs: 7 deliveries, 4 repeats/);
+ dupes.checked=true;dupes.events.change();
+ assert.match(summary(),/Matching IDs: 4 deliveries, 3 repeats/);
+ id.value="no match";id.events.input();
+ assert.match(summary(),/Matching IDs: 0 deliveries, 0 repeats/);
+ assert.equal(requests,1,"changing filters does not fetch");
+ fail=true;await get("#refresh").onclick();
+ assert.match(summary(),/Showing last loaded inbox/);
+ assert.match(summary(),/Loaded IDs: 7 deliveries, 4 repeats/);
+ get("#clear-filters").onclick();
+ fail=false;
+ rows=[{id:"big-a",attempts:Number.MAX_SAFE_INTEGER,payload:{}},{id:"big-b",attempts:Number.MAX_SAFE_INTEGER,payload:{}}];
+ await get("#refresh").onclick();
+ const fmt=new Intl.NumberFormat(),sum=2n*BigInt(Number.MAX_SAFE_INTEGER);
+ assert.ok(summary().includes("Loaded IDs: "+fmt.format(sum)+" deliveries, "+fmt.format(sum-2n)+" repeats"),summary());
+ rows=[];await get("#refresh").onclick();
+ assert.match(summary(),/Loaded IDs: 0 deliveries, 0 repeats/);
+});

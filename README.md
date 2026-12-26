@@ -71,3 +71,11 @@ last loaded inbox. It clears filters only when they hide that event and you
 choose the action. If the ID is no longer among the latest 50 distinct IDs (or
 the refresh failed), it reports that it is not in the loaded inbox; you can
 refresh manually. Viewing never sends a request or changes the editor.
+
+The inbox summary reports total accepted deliveries and repeats (all
+deliveries after each ID's first receipt) for the loaded recent IDs and, when
+filters are active, the matching subset. These are not lifetime inbox counts.
+Only the latest 50 distinct IDs at most are loaded; filtering requests no new
+data, and a failed refresh clearly labels the previous snapshot. Summing valid
+per-ID counts uses exact integer arithmetic even if the sum exceeds the
+JavaScript safe integer range.
