@@ -13,16 +13,25 @@
   <section aria-labelledby="send-title"><h2 id="send-title">Send a test event</h2>
     <form id="event-form">
       <label for="event-id">Event ID</label>
-      <input id="event-id" required maxlength="128" autocomplete="off">
+      <input id="event-id" required maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="event-id-rules">
+      <p id="event-id-rules">Use letters, digits, dots, underscores, colons, or hyphens.</p>
       <label for="payload">JSON payload</label>
-      <textarea id="payload" rows="5" required spellcheck="false"></textarea>
-      <div class="actions"><button type="submit">Send event</button><button type="button" id="new-id" class="secondary">New ID</button></div>
+      <textarea id="payload" rows="5" required spellcheck="false" aria-describedby="payload-size"></textarea>
+      <p id="payload-size">Maximum payload: 16 KiB.</p>
+      <div class="actions"><button type="submit" id="send-event">Send event</button><button type="button" id="new-id" class="secondary">New ID</button></div>
     </form>
     <p role="status" id="send-state"></p>
+    <button type="button" id="view-confirmed" class="secondary" hidden>View confirmed event</button>
+    <p role="status" id="view-state"></p>
   </section>
   <section aria-labelledby="inbox-title">
     <div class="section-head"><h2 id="inbox-title">Inbox</h2><button type="button" id="refresh" class="secondary">Refresh</button></div>
-    <p id="inbox-state" role="status">Loading…</p><div id="events"></div>
+    <label for="filter-id">Filter by event ID or type</label>
+    <input type="search" id="filter-id" autocomplete="off" aria-controls="events">
+    <label class="filter-toggle"><input type="checkbox" id="filter-duplicates" aria-controls="events"> Duplicate deliveries only</label>
+    <button type="button" id="clear-filters" class="secondary" aria-controls="events" hidden>Clear filters</button>
+    <p id="refresh-state" role="status"></p>
+    <p id="inbox-state" role="status"></p><div id="events"></div>
   </section>
 </main>
 </body>

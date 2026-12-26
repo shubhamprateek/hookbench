@@ -19,4 +19,15 @@ button { font:700 .95rem system-ui,sans-serif; color:#0c211e; background:#81efd7
 details { background:#101820; padding:.7rem; margin-top:.5rem; border-radius:.45rem; overflow-wrap:anywhere; }
 summary { cursor:pointer; }
 pre { white-space:pre-wrap; }
+#send-state { overflow-wrap:anywhere; }
 #send-state:empty { display:none; }
+.filter-toggle { display:flex; align-items:center; gap:.5rem; min-height:44px; }
+.filter-toggle input { width:1.15rem; height:1.15rem; margin:0; padding:0; accent-color:#81efd7; }
+
+#refresh-state:empty, #inbox-state:empty { margin:0; }
+
+.reuse-id { margin-top:.25rem; }
+
+#view-state:empty { display:none; }
+#view-confirmed, #view-state { overflow-wrap:anywhere; }
+#view-confirmed { max-width:100%; }

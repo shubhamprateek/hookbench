@@ -4,15 +4,15 @@ A small, self-hosted webhook inbox with a phone-friendly web UI. Send a test eve
 
 ## Run locally
 
-Requires Python 3.12; no packages to install.
+Requires Go 1.23+ and a C compiler (for the embedded SQLite driver).
 
 ```sh
-export HOOKBENCH_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+export HOOKBENCH_PASSWORD="$(openssl rand -hex 24)"
 printf 'Password: %s\n' "$HOOKBENCH_PASSWORD"
-python3 app.py
+go run .
 ```
 
-Open http://127.0.0.1:8080 and sign in as `hookbench` with the generated password. Use **Send event** twice to test duplicate handling or **New ID** to create a distinct event. The file `hookbench.sqlite3` survives restarts.
+Open http://127.0.0.1:8080 and sign in as `hookbench` with the generated password. Use **Send event** twice to test duplicate handling or **New ID** to create a distinct event. The file `hookbench.sqlite3` survives restarts. The Go server uses the same SQLite schema as the original version; keep the existing database file or volume to preserve events. Back up the database before switching versions.
 
 ## Send from another app during development
 
@@ -22,7 +22,7 @@ curl -u "hookbench:$HOOKBENCH_PASSWORD" \
   -d '{"type":"order.created","order_id":"123"}' http://127.0.0.1:8080/api/events
 ```
 
-New IDs return 201, duplicates return 200, and requests without an ID get a new ID. The first accepted payload for an ID stays unchanged. The web inbox shows the latest 50 distinct IDs.
+New IDs return 201, duplicates return 200, and requests without an ID get a new ID. The first accepted payload for an ID stays unchanged. The web inbox shows the latest 50 distinct IDs. Filter by ID or repeated deliveries. Open event details stay expanded through filtering and inbox refresh (until the event leaves the recent list). The displayed time is the first receipt, not the time of a retry.
 
 ## Container / deployment
 
@@ -33,10 +33,49 @@ docker run --rm -p 127.0.0.1:8080:8080 --env HOOKBENCH_PASSWORD \
   --mount source=hookbench-data,target=/data hookbench
 ```
 
-To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
+The container listens on `PORT` (default 8080). To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
 
 ## Tests
 
 ```sh
-python3 -m unittest -v
+go test -race ./...
+node --test test/*.test.cjs
 ```
+
+The inbox search matches event IDs and a top-level string `type` in the original payload. It combines with **Duplicate deliveries only** and checks the latest 50 distinct events, not the entire history.
+
+Send feedback identifies the submitted event ID even if you edit the next event while a request is pending.
+
+An incomplete or malformed refresh response leaves the last successfully loaded
+inbox in place. Refresh again to recover when the server is available.
+
+Open an event and choose **Use ID in editor** to prepare a duplicate-delivery
+experiment. This copies only the existing ID into the form, leaves the current
+JSON draft untouched, and sends nothing until you choose **Send event**.
+
+The inbox displays the stored JSON text when the API supplies it, preserving
+numeric literals (including integers larger than JavaScript can represent
+exactly), whitespace and duplicate keys from the first delivery. The API still
+returns the structured `payload` for existing clients, plus optional
+`payload_text` for valid UTF-8 stored JSON. Older responses, or stored text
+that is not valid UTF-8, use a clearly labeled parsed view instead.
+
+If a send response is lost or does not confirm the submitted ID and its
+new/duplicate status, the editor reports an unconfirmed delivery instead of
+claiming success. Refresh the inbox before deciding whether to retry with
+the same ID. A retry can increase the delivery count even when the first
+attempt's response was lost; the original payload remains unchanged.
+
+After a confirmed send, **View confirmed event** opens the exact ID in the
+last loaded inbox. It clears filters only when they hide that event and you
+choose the action. If the ID is no longer among the latest 50 distinct IDs (or
+the refresh failed), it reports that it is not in the loaded inbox; you can
+refresh manually. Viewing never sends a request or changes the editor.
+
+The inbox summary reports total accepted deliveries and repeats (all
+deliveries after each ID's first receipt) for the loaded recent IDs and, when
+filters are active, the matching subset. These are not lifetime inbox counts.
+Only the latest 50 distinct IDs at most are loaded; filtering requests no new
+data, and a failed refresh clearly labels the previous snapshot. Summing valid
+per-ID counts uses exact integer arithmetic even if the sum exceeds the
+JavaScript safe integer range.
