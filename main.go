@@ -16,6 +16,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"time"
@@ -136,6 +137,10 @@ func handler(db *sql.DB, password string) http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/api/events/original" {
+			downloadOriginal(w, r, db)
+			return
+		}
 		if r.URL.Path != "/api/events" {
 			fail(w, 404, "Not found")
 			return
@@ -193,6 +198,46 @@ func handler(db *sql.DB, password string) http.Handler {
 			fail(w, 405, "Method not allowed")
 		}
 	})
+}
+
+// Download reads the immutable first delivery, without parsing or re-encoding it.
+// A browser may only initiate this download from the app's own origin.
+func downloadOriginal(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	h := w.Header()
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if r.Method != http.MethodGet {
+		h.Set("Allow", "GET")
+		fail(w, 405, "Method not allowed")
+		return
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		fail(w, 403, "Cross-origin download not allowed")
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	ids := query["id"]
+	if err != nil || len(query) != 1 || len(ids) != 1 || !eventID.MatchString(ids[0]) {
+		fail(w, 400, "Provide one valid event ID")
+		return
+	}
+	var raw string
+	err = db.QueryRowContext(r.Context(), "SELECT payload FROM events WHERE id = ?", ids[0]).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "Event not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Payload unavailable")
+		return
+	}
+	if !utf8.ValidString(raw) || !json.Valid([]byte(raw)) {
+		fail(w, 422, "Original JSON unavailable")
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	// A fixed filename avoids filesystem/header ambiguities in user-supplied IDs.
+	h.Set("Content-Disposition", `attachment; filename="hookbench-event.json"`)
+	_, _ = io.WriteString(w, raw)
 }
 
 func env(key, fallback string) string {

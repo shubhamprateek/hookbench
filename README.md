@@ -79,3 +79,11 @@ Only the latest 50 distinct IDs at most are loaded; filtering requests no new
 data, and a failed refresh clearly labels the previous snapshot. Summing valid
 per-ID counts uses exact integer arithmetic even if the sum exceeds the
 JavaScript safe integer range.
+
+Choose **Download original JSON** in an event's expanded details to save its
+first delivery as received, including exact whitespace, duplicate keys and
+numeric literals. This authenticated read-only download never sends another
+event or changes its delivery count. It is offered only when original UTF-8
+JSON is available. The same endpoint, `GET /api/events/original?id=order-123`,
+accepts a known event ID even outside the latest 50. Keep downloaded test
+payloads private; this is not a database backup.
