@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -148,5 +149,117 @@ func TestOriginalPayloadTextPreservesNumbersWhitespaceAndFirstDelivery(t *testin
 	}
 	if !bytes.Contains(e.Payload, []byte("9007199254740993")) {
 		t.Fatalf("existing structured payload changed: %s", e.Payload)
+	}
+}
+
+func TestDownloadOriginalEvent(t *testing.T) {
+	url, stop := start(t, filepath.Join(t.TempDir(), "events.sqlite3"))
+	defer stop()
+	original := " \r\n{ \"a\":1, \"a\":2, \"large\":9007199254740993, \"text\":\"日本語\" }\n"
+	id := "demo:1"
+	if status, _ := hit(t, url, "POST", "/api/events", original, id, true); status != 201 {
+		t.Fatal(status)
+	}
+	if status, _ := hit(t, url, "POST", "/api/events", `{"replacement":true}`, id, true); status != 200 {
+		t.Fatal(status)
+	}
+	path := "/api/events/original?id=demo%3A1"
+	for _, c := range []struct {
+		method, path, site string
+		auth               bool
+		code               int
+	}{
+		{"GET", path, "", false, 401},
+		{"GET", path, "cross-site", true, 403},
+		{"GET", path, "same-site", true, 403},
+		{"GET", path, "same-origin", true, 200},
+		{"GET", path, "", true, 200},
+		{"GET", "/api/events/original?id=missing", "", true, 404},
+		{"GET", "/api/events/original", "", true, 400},
+		{"GET", "/api/events/original?id=demo%3A1&id=missing", "", true, 400},
+		{"GET", "/api/events/original?id=bad%2Fid", "", true, 400},
+		{"GET", "/api/events/original?id=demo%3A1&extra=yes", "", true, 400},
+		{"POST", path, "", true, 405},
+	} {
+		req, err := http.NewRequest(c.method, url+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.auth {
+			req.SetBasicAuth("hookbench", "demo-password")
+		}
+		if c.site != "" {
+			req.Header.Set("Sec-Fetch-Site", c.site)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.code {
+			t.Fatalf("%+v: got %d %s", c, resp.StatusCode, body)
+		}
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("missing cache protection")
+		}
+		if c.code == 200 {
+			if string(body) != original {
+				t.Fatalf("changed raw payload %q", body)
+			}
+			if resp.Header.Get("Content-Disposition") != `attachment; filename="hookbench-event.json"` ||
+				resp.Header.Get("Content-Type") != "application/json" ||
+				resp.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
+				t.Fatal(resp.Header)
+			}
+		} else if bytes.Contains(body, []byte("9007199254740993")) {
+			t.Fatal("leaked original payload")
+		}
+	}
+	_, body := hit(t, url, "GET", "/api/events", "", "", true)
+	var state struct{ Events []event }
+	if json.Unmarshal(body, &state) != nil || len(state.Events) != 1 || state.Events[0].Attempts != 2 {
+		t.Fatalf("download changed inbox: %s", body)
+	}
+}
+
+func TestDownloadRetainedEventOutsideInboxAndRejectInvalidUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.sqlite3")
+	db, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a legacy event whose bytes are not valid UTF-8.
+	invalid := "{\"text\":\"" + string([]byte{0xff}) + "\"}"
+	_, err = db.Exec("INSERT INTO events(id, received, payload) VALUES (?, ?, ?)", "invalid-text", "2026-01-01T00:00:00Z", invalid)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, stop := start(t, path)
+	defer stop()
+	original := "{\"test\":true}\n"
+	if code, _ := hit(t, url, "POST", "/api/events", original, "old", true); code != 201 {
+		t.Fatal(code)
+	}
+	for i := 0; i < 50; i++ {
+		if code, _ := hit(t, url, "POST", "/api/events", `{}`, fmt.Sprintf("new-%d", i), true); code != 201 {
+			t.Fatal(code)
+		}
+	}
+	code, body := hit(t, url, "GET", "/api/events", "", "", true)
+	if code != 200 || bytes.Contains(body, []byte(`"id":"old"`)) {
+		t.Fatalf("old event should be outside the inbox: %d", code)
+	}
+	code, body = hit(t, url, "GET", "/api/events/original?id=old", "", "", true)
+	if code != 200 || string(body) != original {
+		t.Fatalf("old event unavailable: %d %q", code, body)
+	}
+	code, body = hit(t, url, "GET", "/api/events/original?id=invalid-text", "", "", true)
+	if code != 422 || bytes.Contains(body, []byte{0xff}) {
+		t.Fatalf("malformed original: %d %q", code, body)
 	}
 }

@@ -691,3 +691,44 @@ test("delivery totals describe only loaded and matching IDs, including exact lar
  rows=[];await get("#refresh").onclick();
  assert.match(summary(),/Loaded IDs: 0 deliveries, 0 repeats/);
 });
+
+test("original download is a scoped native link, with no automatic request", async()=>{
+ const controls=new Map();
+ let calls=0;
+ let rows=[
+  {id:"demo:1",attempts:2,payload:{},payload_text:" { \"a\":1, \"a\":2 }\n"},
+  {id:"legacy",attempts:1,payload:{}},
+  {id:"bad/id",attempts:1,payload:{},payload_text:"{}"}
+ ];
+ const doc={querySelector:get,createElement:tag=>new Element(tag)};
+ class Element {
+  constructor(tag){this.tag=tag;this.value="";this.children=[];}
+  addEventListener(){}
+  append(...children){this.children.push(...children)}
+  replaceChildren(){this.children=[]}
+  get firstElementChild(){return this.children[0]}
+  focus(){doc.activeElement=this}
+ }
+ function get(id){if(!controls.has(id))controls.set(id,new Element());return controls.get(id)}
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"),{
+  TextEncoder,document:doc,crypto:{getRandomValues:v=>v},
+  fetch:async()=>{calls++;return {ok:true,json:async()=>({events:rows})}}
+ });
+ const cards=()=>get("#events").children;
+ const link=()=>cards()[0].children.find(c=>c.tag==="a");
+ assert.equal(link().href,"/api/events/original?id=demo%3A1");
+ assert.equal(link().textContent,"Download original JSON");
+ assert.equal(link().download,"hookbench-event.json");
+ assert.equal(cards()[1].children.some(c=>c.tag==="a"),false);
+ assert.equal(cards()[2].children.some(c=>c.tag==="a"),false);
+ assert.equal(calls,1);
+ cards()[0].open=true;
+ link().focus();
+ await get("#refresh").onclick();
+ assert.equal(doc.activeElement,link());
+ assert.equal(cards()[0].open,true);
+ rows=rows.slice(1);
+ await get("#refresh").onclick();
+ assert.equal(doc.activeElement,get("#filter-id"));
+ assert.equal(calls,3);
+});

@@ -31,3 +31,5 @@ pre { white-space:pre-wrap; }
 #view-state:empty { display:none; }
 #view-confirmed, #view-state { overflow-wrap:anywhere; }
 #view-confirmed { max-width:100%; }
+
+.download-json { display:inline-flex; align-items:center; min-height:44px; padding:.5rem .75rem; margin-top:.25rem; color:#81efd7; font-weight:700; }

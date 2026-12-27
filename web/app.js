@@ -31,6 +31,7 @@ const refreshState = document.querySelector("#refresh-state");
 const expandedIds = new Set();
 let visibleCards = new Map();
 let reuseButtons = new Map();
+let downloadLinks = new Map();
 function validEventId(id) {
   return id.length >= 1 && id.length <= 128 && !/[^a-zA-Z0-9._:-]/.test(id);
 }
@@ -59,12 +60,15 @@ function renderInbox() {
   // open event without resetting it, but only keep state for the current inbox.
   const focused = document.activeElement;
   let focusedId = null;
-  let focusedReuse = false;
+  let focusedControl = "summary";
   for (const [id, card] of visibleCards) {
     if (focused && focused === card.firstElementChild) focusedId = id;
     else if (focused && focused === reuseButtons.get(id)) {
       focusedId = id;
-      focusedReuse = true;
+      focusedControl = "reuse";
+    } else if (focused && focused === downloadLinks.get(id)) {
+      focusedId = id;
+      focusedControl = "download";
     }
     if (card.open) expandedIds.add(id);
     else expandedIds.delete(id);
@@ -75,6 +79,7 @@ function renderInbox() {
   }
   visibleCards = new Map();
   reuseButtons = new Map();
+  downloadLinks = new Map();
   events.replaceChildren();
   const label = active ? matching.length + " of " + records.length + " recent events match."
     : records.length ? "Most recent " + records.length + " distinct events." : "No events yet.";
@@ -117,12 +122,24 @@ function renderInbox() {
       };
       reuseButtons.set(record.id, reuse);
       card.append(reuse);
+      if (hasStoredText) {
+        const download = document.createElement("a");
+        download.className = "download-json";
+        download.href = "/api/events/original?id=" + encodeURIComponent(record.id);
+        download.download = "hookbench-event.json";
+        download.textContent = "Download original JSON";
+        download.ariaLabel = "Download original JSON for " + record.id;
+        downloadLinks.set(record.id, download);
+        card.append(download);
+      }
     }
     card.append(payloadLabel, code);
     events.append(card);
   }
   if (focusedId !== null) {
-    const replacement = focusedReuse ? reuseButtons.get(focusedId) : visibleCards.get(focusedId)?.firstElementChild;
+    const replacement = focusedControl === "reuse" ? reuseButtons.get(focusedId)
+      : focusedControl === "download" ? downloadLinks.get(focusedId)
+      : visibleCards.get(focusedId)?.firstElementChild;
     (replacement || idFilter).focus();
   }
 }
