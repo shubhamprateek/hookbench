@@ -281,4 +281,58 @@ document.querySelector("#event-form").onsubmit = async (event) => {
     sendButton.disabled = false;
   }
 };
+// Exact lookup is independent from the recent snapshot, filters and editor.
+const lookupInput = document.querySelector("#lookup-id");
+const lookupState = document.querySelector("#lookup-state");
+const lookupResult = document.querySelector("#lookup-result");
+let lookupVersion = 0;
+lookupInput.oninput = () => {
+  ++lookupVersion;
+  lookupResult.replaceChildren();
+  lookupState.textContent = "";
+};
+document.querySelector("#lookup-form").onsubmit = async event => {
+  event.preventDefault();
+  const version = ++lookupVersion;
+  const id = lookupInput.value;
+  lookupResult.replaceChildren();
+  if (!validEventId(id)) {
+    lookupState.textContent = "Enter an exact, valid event ID.";
+    lookupInput.focus();
+    return;
+  }
+  lookupState.textContent = "Looking up " + id + "…";
+  try {
+    const response = await fetch("/api/events/lookup?id=" + encodeURIComponent(id));
+    if (version !== lookupVersion) return;
+    if (response.status === 404) {
+      lookupState.textContent = id + " was not found in retained history.";
+      return;
+    }
+    if (!response.ok) throw Error();
+    const {event: record} = await response.json();
+    if (version !== lookupVersion) return;
+    if (!validInbox([record]) || record.id !== id ||
+        typeof record.received !== "string" || typeof record.payload_text !== "string") throw Error();
+    JSON.parse(record.payload_text); // Do not render malformed original text.
+    const title = document.createElement("p");
+    title.textContent = record.id + " · " + record.attempts + (record.attempts === 1 ? " delivery" : " deliveries");
+    const timestamp = document.createElement("p");
+    const received = new Date(record.received);
+    timestamp.textContent = Number.isFinite(received.getTime())
+      ? "First received " + received.toLocaleString() : "First received time unavailable";
+    const download = document.createElement("a");
+    download.className = "download-json";
+    download.href = "/api/events/original?id=" + encodeURIComponent(id);
+    download.download = "hookbench-event.json";
+    download.textContent = "Download original JSON";
+    download.ariaLabel = "Download original JSON for " + id;
+    const code = document.createElement("pre");
+    code.textContent = record.payload_text;
+    lookupResult.append(title, timestamp, download, code);
+    lookupState.textContent = "Found " + id + " in retained history. Inbox filters are unchanged.";
+  } catch {
+    if (version === lookupVersion) lookupState.textContent = "Could not look up " + id + ". Try again.";
+  }
+};
 loadInbox();

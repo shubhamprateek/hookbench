@@ -137,6 +137,10 @@ func handler(db *sql.DB, password string) http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/api/events/lookup" {
+			lookupEvent(w, r, db)
+			return
+		}
 		if r.URL.Path == "/api/events/original" {
 			downloadOriginal(w, r, db)
 			return
@@ -200,28 +204,65 @@ func handler(db *sql.DB, password string) http.Handler {
 	})
 }
 
-// Download reads the immutable first delivery, without parsing or re-encoding it.
-// A browser may only initiate this download from the app's own origin.
-func downloadOriginal(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+// Both read-only endpoints operate on exactly one authenticated event ID.
+func eventLookupID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	h := w.Header()
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if r.Method != http.MethodGet {
 		h.Set("Allow", "GET")
 		fail(w, 405, "Method not allowed")
-		return
+		return "", false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		fail(w, 403, "Cross-origin download not allowed")
-		return
+		fail(w, 403, "Cross-origin lookup not allowed")
+		return "", false
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	ids := query["id"]
 	if err != nil || len(query) != 1 || len(ids) != 1 || !eventID.MatchString(ids[0]) {
 		fail(w, 400, "Provide one valid event ID")
+		return "", false
+	}
+	return ids[0], true
+}
+
+// Lookup retrieves any retained ID, independent of the latest 50 distinct IDs.
+func lookupEvent(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	id, ok := eventLookupID(w, r)
+	if !ok {
 		return
 	}
+	var e event
 	var raw string
-	err = db.QueryRowContext(r.Context(), "SELECT payload FROM events WHERE id = ?", ids[0]).Scan(&raw)
+	err := db.QueryRowContext(r.Context(),
+		"SELECT id, received, payload, attempts FROM events WHERE id = ?", id).
+		Scan(&e.ID, &e.Received, &raw, &e.Attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "Event not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Event unavailable")
+		return
+	}
+	if !utf8.ValidString(raw) || !json.Valid([]byte(raw)) {
+		fail(w, 422, "Original JSON unavailable")
+		return
+	}
+	e.Payload = json.RawMessage(raw)
+	e.PayloadText = raw
+	response(w, 200, map[string]event{"event": e})
+}
+
+// Download reads the immutable first delivery, without parsing or re-encoding it.
+func downloadOriginal(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	id, ok := eventLookupID(w, r)
+	if !ok {
+		return
+	}
+	h := w.Header()
+	var raw string
+	err := db.QueryRowContext(r.Context(), "SELECT payload FROM events WHERE id = ?", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "Event not found")
 		return

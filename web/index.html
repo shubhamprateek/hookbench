@@ -24,6 +24,17 @@
     <button type="button" id="view-confirmed" class="secondary" hidden>View confirmed event</button>
     <p role="status" id="view-state"></p>
   </section>
+  <section aria-labelledby="lookup-title">
+    <h2 id="lookup-title">Find a retained event</h2>
+    <p>Look up an exact, case-sensitive ID, including events older than the recent inbox.</p>
+    <form id="lookup-form">
+      <label for="lookup-id">Exact event ID</label>
+      <input id="lookup-id" required maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <div class="actions"><button type="submit" class="secondary">Find event</button></div>
+    </form>
+    <p role="status" id="lookup-state"></p>
+    <div id="lookup-result"></div>
+  </section>
   <section aria-labelledby="inbox-title">
     <div class="section-head"><h2 id="inbox-title">Inbox</h2><button type="button" id="refresh" class="secondary">Refresh</button></div>
     <label for="filter-id">Filter by event ID or type</label>

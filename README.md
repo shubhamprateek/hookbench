@@ -87,3 +87,13 @@ event or changes its delivery count. It is offered only when original UTF-8
 JSON is available. The same endpoint, `GET /api/events/original?id=order-123`,
 accepts a known event ID even outside the latest 50. Keep downloaded test
 payloads private; this is not a database backup.
+
+Use **Find a retained event** to look up a known exact, case-sensitive ID
+across the whole retained database, even outside the latest 50 distinct IDs.
+The authenticated GET endpoint `/api/events/lookup?id=order-123` returns
+the original JSON text, first receipt timestamp and current delivery count.
+Lookup never submits another event, changes the inbox filters or edits the
+test draft. Unknown IDs return 404; invalid query arguments return 400.
+Original text that is invalid UTF-8 or invalid JSON returns 422 instead
+of presenting a misleading result. The result reflects the time of lookup;
+repeat the lookup to see newer delivery counts.
