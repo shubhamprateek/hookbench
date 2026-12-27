@@ -33,3 +33,6 @@ pre { white-space:pre-wrap; }
 #view-confirmed { max-width:100%; }
 
 .download-json { display:inline-flex; align-items:center; min-height:44px; padding:.5rem .75rem; margin-top:.25rem; color:#81efd7; font-weight:700; }
+
+#lookup-state:empty { display:none; }
+#lookup-state, #lookup-result { overflow-wrap:anywhere; }

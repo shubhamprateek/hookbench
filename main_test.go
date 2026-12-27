@@ -263,3 +263,97 @@ func TestDownloadRetainedEventOutsideInboxAndRejectInvalidUTF8(t *testing.T) {
 		t.Fatalf("malformed original: %d %q", code, body)
 	}
 }
+
+func TestExactLookupAcrossRetainedHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lookup.sqlite3")
+	db, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := "{\"text\":\"" + string([]byte{0xff}) + "\"}"
+	if _, err := db.Exec("INSERT INTO events(id, received, payload) VALUES (?, ?, ?)",
+		"legacy", "2026-01-01T00:00:00Z", invalid); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	target, stop := start(t, path)
+	defer stop()
+	original := " \n{\"a\":1,\"a\":2,\"n\":9007199254740993}\n"
+	id := "Older:1"
+	if status, _ := hit(t, target, "POST", "/api/events", original, id, true); status != 201 {
+		t.Fatal(status)
+	}
+	if status, _ := hit(t, target, "POST", "/api/events", "{}", id, true); status != 200 {
+		t.Fatal(status)
+	}
+	for i := 0; i < 50; i++ {
+		if status, _ := hit(t, target, "POST", "/api/events", "{}", fmt.Sprintf("new-%d", i), true); status != 201 {
+			t.Fatal(status)
+		}
+	}
+	status, body := hit(t, target, "GET", "/api/events", "", "", true)
+	if status != 200 || bytes.Contains(body, []byte(id)) {
+		t.Fatalf("expected event outside recent history: %d %s", status, body)
+	}
+	for _, check := range []struct {
+		method, query, site string
+		auth                bool
+		want                int
+	}{
+		{"GET", "?id=Older%3A1", "", false, 401},
+		{"GET", "?id=Older%3A1", "cross-site", true, 403},
+		{"GET", "?id=Older%3A1", "same-site", true, 403},
+		{"GET", "?id=Older%3A1", "same-origin", true, 200},
+		{"GET", "?id=Older%3A1", "", true, 200},
+		{"GET", "?id=older%3A1", "", true, 404},
+		{"GET", "?id=missing", "", true, 404},
+		{"GET", "?id=legacy", "", true, 422},
+		{"GET", "", "", true, 400},
+		{"GET", "?id=Older%3A1&id=missing", "", true, 400},
+		{"GET", "?id=Older%3A1&extra=true", "", true, 400},
+		{"GET", "?id=bad%2Fid", "", true, 400},
+		{"POST", "?id=Older%3A1", "", true, 405},
+	} {
+		req, err := http.NewRequest(check.method, target+"/api/events/lookup"+check.query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if check.auth {
+			req.SetBasicAuth("hookbench", "demo-password")
+		}
+		if check.site != "" {
+			req.Header.Set("Sec-Fetch-Site", check.site)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != check.want || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%+v: got %d %s", check, resp.StatusCode, body)
+		}
+		if check.want == 200 {
+			var result struct {
+				Event event
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Event.ID != id || result.Event.PayloadText != original ||
+				result.Event.Attempts != 2 || result.Event.Received == "" ||
+				resp.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
+				t.Fatalf("invalid exact lookup: %+v", result.Event)
+			}
+		} else if bytes.Contains(body, []byte("9007199254740993")) {
+			t.Fatal("lookup leaked original payload")
+		}
+	}
+	status, body = hit(t, target, "GET", "/api/events/original?id=Older%3A1", "", "", true)
+	if status != 200 || string(body) != original {
+		t.Fatal("lookup changed original payload")
+	}
+}

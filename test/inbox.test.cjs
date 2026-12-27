@@ -732,3 +732,76 @@ test("original download is a scoped native link, with no automatic request", asy
  assert.equal(doc.activeElement,get("#filter-id"));
  assert.equal(calls,3);
 });
+
+test("exact retained lookup is separate from inbox and editor and handles stale or invalid results", async () => {
+ const controls = new Map(), pending = [], requests = [];
+ class Element {
+  constructor() { this.value = ""; this.children = []; this.events = {}; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren() { this.children = []; }
+  addEventListener(name, fn) { this.events[name] = fn; }
+  focus() {}
+ }
+ const get = id => {
+  if (!controls.has(id)) controls.set(id, new Element());
+  return controls.get(id);
+ };
+ await vm.runInNewContext(readFileSync("web/app.js","utf8"), {
+  TextEncoder, document: {querySelector:get, createElement:()=>new Element()},
+  crypto: {getRandomValues:v=>v},
+  fetch: url => {
+   requests.push(url);
+   if (url === "/api/events") return Promise.resolve({ok:true,json:async()=>({events:[{id:"newest",attempts:1,payload:{}}]})});
+   return new Promise(resolve => pending.push(resolve));
+  }
+ });
+ const input = get("#lookup-id"), result = get("#lookup-result"), state = get("#lookup-state");
+ const submit = () => get("#lookup-form").onsubmit({preventDefault(){}});
+ const set = value => { input.value = value; input.oninput(); };
+ const original = ' {"n":9007199254740993,"a":1,"a":2} ';
+ const row = id => ({id,received:"2026-01-01T00:00:00Z",attempts:2,payload:{},payload_text:original});
+ const respond = (index, r) => pending[index]({ok:true,status:200,json:async()=>({event:r})});
+ const editor = get("#event-id").value, payload = get("#payload").value;
+ get("#filter-id").value = "new";
+ get("#filter-id").events.input();
+
+ set("bad/id"); await submit();
+ assert.equal(requests.length,1);
+ assert.match(state.textContent,/valid event ID/);
+
+ set("older:1"); const older = submit();
+ set("Older:2"); const newer = submit();
+ assert.equal(requests[2],"/api/events/lookup?id=Older%3A2");
+ respond(1,row("Older:2")); await newer;
+ assert.match(state.textContent,/Found Older:2/);
+ assert.equal(result.children[0].textContent,"Older:2 · 2 deliveries");
+ assert.equal(result.children[2].href,"/api/events/original?id=Older%3A2");
+ assert.equal(result.children[3].textContent,original);
+ respond(0,row("older:1")); await older;
+ assert.equal(result.children[0].textContent,"Older:2 · 2 deliveries");
+ assert.equal(get("#filter-id").value,"new");
+ assert.equal(get("#event-id").value,editor);
+ assert.equal(get("#payload").value,payload);
+ assert.match(get("#events").children[0].children[0].textContent,/^newest/);
+
+ set("gone"); const missing = submit();
+ pending[2]({ok:false,status:404}); await missing;
+ assert.match(state.textContent,/not found/);
+ assert.equal(result.children.length,0);
+
+ set("edited"); const edited = submit();
+ set("different");
+ respond(3,row("edited")); await edited;
+ assert.equal(result.children.length,0);
+ assert.equal(state.textContent,"");
+
+ set("mismatch"); const mismatch = submit();
+ respond(4,row("wrong")); await mismatch;
+ assert.match(state.textContent,/Could not look up/);
+ assert.equal(result.children.length,0);
+
+ set("broken"); const malformed = submit();
+ respond(5,{...row("broken"),payload_text:"not json"}); await malformed;
+ assert.match(state.textContent,/Could not look up/);
+ assert.equal(result.children.length,0);
+});
