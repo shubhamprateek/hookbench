@@ -45,7 +45,7 @@ func start(t *testing.T, path string) (string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(handler(db, "demo-password"))
+	s := httptest.NewServer(newApplication(sqliteEventStore{db: db}, "demo-password"))
 	return s.URL, func() { s.Close(); db.Close() }
 }
 
