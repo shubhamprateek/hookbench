@@ -54,15 +54,21 @@ const (
 // application owns transport policy. Persistence implementation and server
 // lifetime are independent concerns.
 type application struct {
-	store     eventStore
-	expected  [sha256.Size]byte
-	apiSlots  chan struct{}
-	probeSlot chan struct{}
-	draining  atomic.Bool
+	store      eventStore
+	expected   [sha256.Size]byte
+	apiSlots   chan struct{}
+	probeSlot  chan struct{}
+	exportSlot chan struct{}
+	draining   atomic.Bool
 }
 
 func newApplication(store eventStore, password string) *application {
-	return &application{store: store, expected: sha256.Sum256([]byte("hookbench:" + password)), apiSlots: make(chan struct{}, maxConcurrentAPI), probeSlot: make(chan struct{}, 1)}
+	return &application{
+		store: store, expected: sha256.Sum256([]byte("hookbench:" + password)),
+		apiSlots:   make(chan struct{}, maxConcurrentAPI),
+		probeSlot:  make(chan struct{}, 1),
+		exportSlot: make(chan struct{}, 1),
+	}
 }
 
 func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +100,7 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.URL.Path != "/api/events" && r.URL.Path != "/api/events/lookup" && r.URL.Path != "/api/events/original" {
+	if r.URL.Path != "/api/events" && r.URL.Path != "/api/events/lookup" && r.URL.Path != "/api/events/original" && r.URL.Path != "/api/events/export" {
 		fail(w, 404, "Not found")
 		return
 	}
@@ -119,6 +125,8 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		lookupEvent(w, r, a.store)
 	case "/api/events/original":
 		downloadOriginal(w, r, a.store)
+	case "/api/events/export":
+		a.downloadExport(w, r)
 	default:
 		a.serveEvents(w, r)
 	}
