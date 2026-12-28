@@ -2,7 +2,7 @@ FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY main.go http.go store.go postgres.go ./
+COPY main.go http.go store.go postgres.go export.go ./
 COPY web/ web/
 RUN CGO_ENABLED=1 go build -buildvcs=false -trimpath -o /hookbench .
 

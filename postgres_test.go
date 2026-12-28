@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -226,5 +228,69 @@ func TestPostgresTwoReplicas(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != 200 || !bytes.Equal(body, []byte(raw)) {
 		t.Fatalf("cross-replica download failed: status=%d err=%v", resp.StatusCode, err)
+	}
+
+	// The archive is queried from a separate replica and includes IDs older
+	// than the inbox. BYTEA permits an intentionally invalid UTF-8 legacy row.
+	legacy := []byte{0xff, 0x00, 0x7b}
+	if _, err := c.record(ctx, "legacy-export", legacy); err != nil {
+		t.Fatal(err)
+	}
+	exportReq, _ := http.NewRequestWithContext(ctx, "GET", serverB.URL+"/api/events/export", nil)
+	exportReq.SetBasicAuth("hookbench", localPassword)
+	exportResp, err := client.Do(exportReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := io.ReadAll(exportResp.Body)
+	exportResp.Body.Close()
+	if err != nil || exportResp.StatusCode != 200 {
+		t.Fatal("replica export failed", err)
+	}
+	d := checkArchive(t, archive)
+	if d.Count != 53 || d.Events[0].ID != "shared" || d.Events[0].Attempts != strconv.Itoa(duplicates+2) ||
+		d.Events[0].PayloadBase64 != base64.StdEncoding.EncodeToString([]byte(raw)) ||
+		d.Events[52].ID != "legacy-export" || d.Events[52].PayloadBase64 != base64.StdEncoding.EncodeToString(legacy) {
+		t.Fatal("replica archive omitted or changed exact bytes")
+	}
+	for _, id := range []string{"snapshot-a", "snapshot-b"} {
+		if _, err := c.record(ctx, id, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := make(chan struct{})
+	updates := make(chan error, 1)
+	go func() {
+		close(started)
+		for range 20 {
+			// Both changes commit together; a consistent export never sees
+			// one side updated without the other.
+			if _, err := c.db.ExecContext(ctx, "UPDATE hookbench.events SET attempts=attempts+1 WHERE id IN ('snapshot-a','snapshot-b')"); err != nil {
+				updates <- err
+				return
+			}
+		}
+		updates <- nil
+	}()
+	<-started
+	for range 10 {
+		data, err := b.export(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := checkArchive(t, data)
+		x, y := archive.Events[len(archive.Events)-2], archive.Events[len(archive.Events)-1]
+		if x.ID != "snapshot-a" || y.ID != "snapshot-b" || x.Attempts != y.Attempts {
+			t.Fatal("archive mixed transaction versions")
+		}
+	}
+	if err := <-updates; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.ExecContext(ctx, "INSERT INTO hookbench.events(id,received,payload) VALUES($1,$2,$3)", "oversize-export", "now", make([]byte, maxBody+1)); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := b.export(ctx); !errors.Is(err, errExportLimit) || data != nil {
+		t.Fatal("replica returned oversized partial archive")
 	}
 }

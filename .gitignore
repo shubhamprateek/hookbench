@@ -9,3 +9,6 @@
 *.key
 *.pem
 *.crt
+
+# Private downloaded logical archives (including browser copies)
+hookbench-events*.json

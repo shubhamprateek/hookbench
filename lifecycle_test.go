@@ -77,6 +77,9 @@ func (s blockedStore) record(context.Context, string, []byte) (bool, error) {
 	return false, errors.New("unexpected record")
 }
 func (s blockedStore) ready(ctx context.Context) error { return ctx.Err() }
+func (s blockedStore) export(context.Context) ([]byte, error) {
+	return nil, errors.New("unexpected export")
+}
 
 func await(t *testing.T, signal <-chan struct{}) {
 	t.Helper()

@@ -149,3 +149,30 @@ requests; allow a longer termination grace period at the host. This edition
 still uses one local SQLite database and is **single-instance**. See
 [ADR 001](docs/architecture.md) for the tested boundaries and an explicitly
 unimplemented multi-replica design and migration test plan.
+
+## Private portable event archive
+
+The inbox's **Download event archive (JSON)** link calls authenticated
+`GET /api/events/export`. One read-only SQL statement reads all retained
+events in ascending insertion-sequence order, independent of the latest-50
+display or any filters. The version-1 JSON document contains an event count,
+each exact event ID and receipt timestamp, decimal-string sequence and attempt
+counts, and the original payload bytes in Base64 with a SHA-256 digest. This
+preserves even legacy payloads that cannot be represented as UTF-8 JSON.
+It does not serialize credentials, configuration, or database internals.
+
+The endpoint is all-or-nothing: at most 500 distinct IDs and 8 MiB of archive
+data, with a 16 KiB per-payload bound and bounded metadata sizes; oversized
+snapshots return 409 and unsupported metadata returns 422. Invalid requests,
+storage failures or cancellation never intentionally return a partial archive.
+Normal HTTP download interruptions can still truncate a file; verify it parses
+fully, the event count matches, and every decoded payload matches its digest.
+A single export at a time is admitted per process (503 if busy), subject to
+the existing API admission, context and write timeouts. The SQL cursor is
+closed before bytes are sent to the client.
+
+Archives can contain sensitive test payloads. Keep them private and do not
+upload them to public sites. This is a bounded logical export, not a full
+SQLite/PostgreSQL backup or recovery guarantee. There is no restore/import,
+automatic upload, transfer, migration or data deletion. For larger stores use
+independently configured database-native backup and tested recovery procedures.

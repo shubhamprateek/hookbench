@@ -19,6 +19,7 @@ type eventStore interface {
 	lookup(context.Context, string) (event, error)
 	record(context.Context, string, []byte) (duplicate bool, err error)
 	ready(context.Context) error
+	export(context.Context) ([]byte, error)
 }
 
 var errEventNotFound = errors.New("event not found")
