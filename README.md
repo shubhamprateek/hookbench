@@ -4,7 +4,7 @@ A small, self-hosted webhook inbox with a phone-friendly web UI. Send a test eve
 
 ## Run locally
 
-Requires Go 1.23+ and a C compiler (for the embedded SQLite driver).
+Requires Go 1.25+ and a C compiler (for the embedded SQLite driver).
 
 ```sh
 export HOOKBENCH_PASSWORD="$(openssl rand -hex 24)"
@@ -35,12 +35,46 @@ docker run --rm -p 127.0.0.1:8080:8080 --env HOOKBENCH_PASSWORD \
 
 The container listens on `PORT` (default 8080). To use remotely, put it behind an HTTPS reverse proxy or private network. Keep the database on a persistent disk, inject a strong password as a secret, and apply ingress rate limiting if publicly reachable. Basic authentication is required for the UI and every API request. This version is single-user, does not verify provider signatures, and does not make outbound requests. Use synthetic/test payloads only, rotate data manually, and do not use it as a production webhook gateway.
 
+## Optional shared PostgreSQL storage
+
+SQLite remains the default for single-instance local use. To run multiple
+HookBench processes against the same dedicated PostgreSQL database, provision
+that database independently and inject its connection URL at runtime as
+`HOOKBENCH_POSTGRES_URL`. No connection URL is stored in the repository.
+Use `sslmode=verify-full` with the database's trusted CA; plaintext is
+accepted only for an explicit loopback IP during local testing. Optional
+`sslrootcert`, `sslcert`, and `sslkey` values may reference mounted files.
+Use a restricted database owner capable of creating the dedicated
+`hookbench` schema and its tables on first startup. Use the same
+`HOOKBENCH_PASSWORD` runtime secret across replicas and an HTTPS reverse proxy.
+
+Each process opens its own bounded pool (eight connections), initializes the
+versioned schema transactionally under an advisory lock, and then uses the
+same shared event table. The unique event ID and atomic transactional UPSERT preserve the
+first payload as original bytes and count accepted deliveries. No local
+SQLite fallback occurs if the database is unavailable. The existing SQLite
+file is neither read nor migrated in PostgreSQL mode; switching storage
+starts with the configured database's contents, not a copy of existing data.
+
+The latest inbox is ordered by identity allocation (not commit time under
+concurrent writes); retries do not move an event. Do not treat the separate
+application replicas as database high availability. A shared database is
+still a single dependency; use independently configured backups and
+database failover. The application does not automatically retry writes after
+ambiguous outcomes.
+
 ## Tests
 
 ```sh
 go test -race ./...
 node --test test/*.test.cjs
 ```
+
+The opt-in integration suite requires a **fresh, empty, disposable local**
+PostgreSQL database named `hookbench_test_...`. Set
+`HOOKBENCH_TEST_POSTGRES_URL` using its loopback URL with `sslmode=disable`,
+then run `go test -race -run TestPostgresTwoReplicas -count=1`. The test
+creates its schema and writes synthetic events; never point it at real data.
 
 The inbox search matches event IDs and a top-level string `type` in the original payload. It combines with **Duplicate deliveries only** and checks the latest 50 distinct events, not the entire history.
 

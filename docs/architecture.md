@@ -1,6 +1,6 @@
 # ADR 001: isolate persistence and bound service lifetime
 
-Status: implemented for the single-instance SQLite edition.
+Status: implemented for SQLite and optional shared PostgreSQL storage.
 
 ## Current guarantees and limits
 
@@ -30,37 +30,60 @@ Status: implemented for the single-instance SQLite edition.
   period longer than this budget.
 * Keep SQLite on its own durable volume. **Do not mount one SQLite database
   across multiple replicas or assume WAL is safe on a shared filesystem.**
-  The implemented edition is not distributed or highly available.
+  The SQLite edition is not distributed or highly available.
 
-## Proposed design for a separately approved future multi-replica edition
+## Shared PostgreSQL adapter
 
-1. Keep the same interface; implement a PostgreSQL adapter with a bounded
-   connection pool, explicit connection/query deadlines, and a schema managed
-   by transactional versioned migrations. Store the original payload in a
-   BYTEA column, not JSONB (which canonicalizes bytes and loses duplicate keys);
-   preserve the current event ID case sensitivity and first receipt timestamp.
-2. Use a unique index on event ID and an atomic upsert in one transaction.
-   Preserve both original bytes and increment semantics; allocate stable
-   insertion sequence for latest-50 order. Do not use a read-then-write
-   application-side lock or replica-local cache as the source of truth.
-3. Connect stateless service replicas to one shared primary using secrets from
-   the runtime environment, with TLS and restricted database roles. Run the
-   same behavioral contract tests for each adapter, plus concurrent writes
-   from separate instances, connection pool exhaustion, deadline/cancellation,
-   primary failover, rollback, and restart persistence tests using an isolated
-   disposable database. Delay a success acknowledgement until commit succeeds.
-   Verify the exact error semantics when a client loses the response.
-4. Treat storage migration as an offline or quiesced, separately authorized
-   operation: create a consistent source backup, test restore, transfer
-   IDs/sequence/attempts/timestamp/payload as bytes without reinterpretation,
-   verify counts and digests, and test rollback before switching traffic.
-   Never point existing release branches or live volumes at an untested
-   migration. A replica count alone is not fault tolerance.
-5. Add synthetic load tests and bounded retention/backups; use aggregate
-   latency, saturation, failure counters and readiness checks, never log event
-   payloads, credentials or identifiers. Use measured capacity and error rates
-   to choose pool, admission and retention settings rather than assuming an
-   unbounded workload.
+The optional PostgreSQL adapter is implemented behind the same persistence
+interface. Its startup transaction takes an advisory lock shared by all
+instances, checks the schema version, and creates the first schema only if
+needed. An unsupported version or missing table prevents startup. A short
+startup context bounds waiting on the database; on failure no local store is
+silently created. Local SQLite is still the default.
 
-The proposed PostgreSQL adapter, HA database, distributed test harness,
-failover and migration have **not** been implemented or tested in this PR.
+Each service process has a pool of at most eight database connections, a
+three-second connection timeout, and the existing eight-second request
+context. Connection lifetime and idle time are bounded. Remote connection
+URLs require TLS hostname/certificate verification; the loopback test
+exception is explicit. Driver errors are not returned to clients or printed
+with credentials. Keep credentials in runtime secrets, outside source.
+Use a dedicated database with a restricted owner, not a shared administrative
+database.
+
+The shared table uses case-sensitive IDs, BYTEA payloads, and an identity
+sequence. An atomic UPSERT inside an explicit transaction preserves first receipt
+and bytes while incrementing attempts. The transaction cannot auto-commit a
+statement that completes after cancellation while waiting for a row lock.
+Success is returned only after commit; a lost commit acknowledgement can
+still be ambiguous. Receipt time comes from the primary. Identity order
+is allocation order, not a global commit-time guarantee; duplicates never
+alter the original sequence. A client can lose the acknowledgement after
+commit; a manual retry may increment attempts. No application-level write
+retry occurs.
+
+Integration tests use a disposable PostgreSQL instance and separate connection
+pools: concurrent schema initialization; concurrent duplicate delivery;
+byte-exact payload including duplicate keys and large numbers; cancellation
+while a row lock is held; continued service after rollback; case-sensitive
+IDs; recent-list ordering; replacement replica reads and original downloads.
+These tests establish shared-core correctness for the exercised cases.
+A separate local smoke test ran two compiled instances against PostgreSQL
+with certificate verification, stopped one replica, stopped the database
+primary, observed 503 readiness with process liveness intact, and restarted
+the same primary. The surviving instance recovered and returned the original
+payload and count. This is recovery from a restart, not primary failover;
+the tests do not establish database HA, cross-region guarantees, or a
+performance SLA.
+
+## Remaining operational work
+
+* Migration from existing SQLite is not implemented. An offline/quiesced
+  migration must preserve every ID, sequence, timestamp, attempts and original
+  bytes, verifying source/target counts and digests with a backup and tested
+  rollback. Do not point real volumes at an untested migration.
+* Validate database-level failover with a separately provisioned primary and
+  standby, TLS certificates, restricted roles, tested backups, and fault
+  injection. Nothing here provisions or changes a live service.
+* Set retention and database resource limits. Add aggregate latency, saturation
+  and failure metrics without recording identifiers, payloads or credentials;
+  size pools/admission using measured results, not assumptions.

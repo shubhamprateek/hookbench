@@ -3,3 +3,9 @@
 *.sqlite3-shm
 .env
 /hookbench
+
+# Local configuration and TLS material
+.env.*
+*.key
+*.pem
+*.crt

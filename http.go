@@ -98,8 +98,8 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "Not found")
 		return
 	}
-	// Admit a bounded number of authenticated API operations so the
-	// single SQLite writer cannot accumulate an unlimited wait queue.
+	// Bound authenticated API operations so neither storage adapter
+	// can accumulate an unlimited wait queue.
 	if a.draining.Load() {
 		fail(w, 503, "Service is shutting down")
 		return

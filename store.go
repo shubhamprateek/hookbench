@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -56,6 +57,11 @@ func openStore(path string) (*sql.DB, error) {
 
 func (s sqliteEventStore) inbox(ctx context.Context) ([]event, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT id, received, payload, attempts FROM events ORDER BY seq DESC LIMIT 50")
+	return collectEvents(rows, err)
+}
+
+// Both adapters expose identical ordering, payload and scan behavior.
+func collectEvents(rows *sql.Rows, err error) ([]event, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -95,9 +101,13 @@ func scanEvent(row eventScanner, e *event) error {
 }
 
 func (s sqliteEventStore) lookup(ctx context.Context, id string) (event, error) {
+	return lookupStoredEvent(s.db.QueryRowContext(ctx,
+		"SELECT id, received, payload, attempts FROM events WHERE id = ?", id))
+}
+
+func lookupStoredEvent(row eventScanner) (event, error) {
 	var e event
-	err := scanEvent(s.db.QueryRowContext(ctx,
-		"SELECT id, received, payload, attempts FROM events WHERE id = ?", id), &e)
+	err := scanEvent(row, &e)
 	if errors.Is(err, sql.ErrNoRows) {
 		return event{}, errEventNotFound
 	}
@@ -113,4 +123,22 @@ func (s sqliteEventStore) ready(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// PostgreSQL is opt-in and never falls back silently to a local database.
+func configureStore(ctx context.Context, path, postgresURL string) (eventStore, func() error, error) {
+	if postgresURL != "" {
+		startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		db, err := openPostgresStore(startup, postgresURL)
+		if err != nil {
+			return nil, nil, err
+		}
+		return postgresEventStore{db: db}, db.Close, nil
+	}
+	db, err := openStore(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot open event database: %w", err)
+	}
+	return sqliteEventStore{db: db}, db.Close, nil
 }
