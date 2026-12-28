@@ -97,3 +97,21 @@ test draft. Unknown IDs return 404; invalid query arguments return 400.
 Original text that is invalid UTF-8 or invalid JSON returns 422 instead
 of presenting a misleading result. The result reflects the time of lookup;
 repeat the lookup to see newer delivery counts.
+
+## Lifecycle and architecture
+
+The server now limits concurrent authenticated API operations to 16 and applies
+an eight-second storage-call context deadline. Saturation returns 503; an
+interrupted write is still ambiguous, so no automatic retry occurs.
+
+Configure process liveness as `GET /healthz` and storage readiness as
+`GET /readyz`. These unauthenticated probes return a generic success or failure
+without exposing event data. Readiness checks the event table (not future disk
+write success) and reports unavailable while draining, saturated, or unable
+to read the store. All UI and event endpoints still require Basic Auth.
+
+SIGTERM/SIGINT starts graceful shutdown with up to 20 seconds for active
+requests; allow a longer termination grace period at the host. This edition
+still uses one local SQLite database and is **single-instance**. See
+[ADR 001](docs/architecture.md) for the tested boundaries and an explicitly
+unimplemented multi-replica design and migration test plan.
