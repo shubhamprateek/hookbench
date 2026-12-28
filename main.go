@@ -40,12 +40,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	db, err := openStore(*path)
+	store, closeStore, err := configureStore(ctx, *path, os.Getenv("HOOKBENCH_POSTGRES_URL"))
 	if err != nil {
-		return fmt.Errorf("cannot open event database: %w", err)
+		return err
 	}
-	defer db.Close()
-	app := newApplication(sqliteEventStore{db: db}, password)
+	defer closeStore()
+	app := newApplication(store, password)
 	addr := net.JoinHostPort(*bind, *port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
