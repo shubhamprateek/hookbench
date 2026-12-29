@@ -36,3 +36,8 @@ pre { white-space:pre-wrap; }
 
 #lookup-state:empty { display:none; }
 #lookup-state, #lookup-result { overflow-wrap:anywhere; }
+
+#archive-status:empty { display:none; }
+#archive-status { overflow-wrap:anywhere; }
+#archive-file { min-width:0; max-width:100%; }
+button:disabled { opacity:.55; cursor:not-allowed; }

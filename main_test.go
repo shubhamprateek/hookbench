@@ -52,7 +52,7 @@ func start(t *testing.T, path string) (string, func()) {
 func TestFrontendAndAuthentication(t *testing.T) {
 	url, stop := start(t, filepath.Join(t.TempDir(), "events.sqlite3"))
 	defer stop()
-	for _, path := range []string{"/", "/app.js", "/style.css", "/api/events"} {
+	for _, path := range []string{"/", "/app.js", "/archive.js", "/style.css", "/api/events"} {
 		if status, _ := hit(t, url, "GET", path, "", "", false); status != 401 {
 			t.Errorf("%s unauthenticated: %d", path, status)
 		}
@@ -60,8 +60,14 @@ func TestFrontendAndAuthentication(t *testing.T) {
 			t.Errorf("%s authenticated: %d", path, status)
 		}
 	}
-	if status, body := hit(t, url, "GET", "/", "", "", true); status != 200 || !bytes.Contains(body, []byte("Send a test event")) {
-		t.Fatalf("frontend: %d %s", status, body)
+	status, body := hit(t, url, "GET", "/", "", "", true)
+	if status != 200 {
+		t.Fatalf("frontend: %d", status)
+	}
+	for _, marker := range []string{"Send a test event", "/archive.js", "Verify locally"} {
+		if !bytes.Contains(body, []byte(marker)) {
+			t.Fatalf("frontend missing %q", marker)
+		}
 	}
 	if status, _ := hit(t, url, "POST", "/api/events", "{}", "", false); status != 401 {
 		t.Fatalf("unauthenticated insert: %d", status)

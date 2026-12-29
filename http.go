@@ -19,16 +19,17 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed web/index.html web/app.js web/style.css
+//go:embed web/index.html web/app.js web/archive.js web/style.css
 var web embed.FS
 
 const maxBody = 16 << 10
 
 var eventID = regexp.MustCompile("^[a-zA-Z0-9._:-]{1,128}$")
 var assets = map[string]struct{ file, mime string }{
-	"/":          {"index.html", "text/html; charset=utf-8"},
-	"/app.js":    {"app.js", "text/javascript; charset=utf-8"},
-	"/style.css": {"style.css", "text/css; charset=utf-8"},
+	"/":           {"index.html", "text/html; charset=utf-8"},
+	"/app.js":     {"app.js", "text/javascript; charset=utf-8"},
+	"/archive.js": {"archive.js", "text/javascript; charset=utf-8"},
+	"/style.css":  {"style.css", "text/css; charset=utf-8"},
 }
 
 func response(w http.ResponseWriter, status int, data any) {
