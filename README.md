@@ -176,3 +176,19 @@ upload them to public sites. This is a bounded logical export, not a full
 SQLite/PostgreSQL backup or recovery guarantee. There is no restore/import,
 automatic upload, transfer, migration or data deletion. For larger stores use
 independently configured database-native backup and tested recovery procedures.
+
+### Check a downloaded archive on your device
+
+In the **Private event archive** section, choose a downloaded JSON file and
+select **Verify locally**. HTTPS (or localhost) is required for the browser's
+Web Crypto SHA-256 implementation. The file is never uploaded or stored by
+HookBench; the browser reads at most 8 MiB and checks the version, event count,
+metadata bounds, duplicate fields and IDs, increasing sequence, canonical
+Base64, and each original payload's SHA-256. Legacy non-JSON payload bytes
+remain valid. Decimal counts are checked and summed exactly, including counts
+larger than JavaScript's safe integer range. The result shows counts only.
+
+This is a consistency and accidental-corruption check, not a signature.
+Anyone who changes payloads and recomputes the digest can create a passing
+archive. It does not compare against the live database, authenticate the
+exporter, protect metadata cryptographically, or demonstrate recovery.

@@ -6,6 +6,7 @@
 <title>HookBench · Webhook inbox</title>
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
+<script defer src="/archive.js"></script>
 </head>
 <body>
 <main>
@@ -49,6 +50,12 @@
     <p>Download a consistent snapshot of all retained event IDs, original payload bytes and delivery counts. This includes IDs outside the latest 50, irrespective of filters.</p>
     <p>Keep the archive private. It may contain sensitive test payloads. Limited to 500 IDs and 8 MiB; larger snapshots are refused, never silently truncated. No restore or upload is provided.</p>
     <a class="download-json" href="/api/events/export" download="hookbench-events.json">Download event archive (JSON)</a>
+    <h3>Verify a downloaded archive</h3>
+    <p id="archive-help">Choose a version 1 archive. Its structure and per-payload SHA-256 digests are checked on your device, never uploaded. This does not authenticate the exporter or prove the archive includes all retained events.</p>
+    <label for="archive-file">Archive file</label>
+    <input id="archive-file" type="file" accept=".json,application/json" aria-describedby="archive-help">
+    <div class="actions"><button type="button" class="secondary" id="verify-archive" disabled>Verify locally</button></div>
+    <p id="archive-status" role="status"></p>
   </section>
 </main>
 </body>
