@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {createHash, webcrypto} = require("node:crypto");
 const {readFileSync} = require("node:fs");
 const vm = require("node:vm");
-const {verify, bind} = require("../web/archive.js");
+const {verify, compare} = require("../web/archive.js");
 
 const bytes = value => new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)).buffer;
 const event = (sequence = "1", id = "demo-1", attempts = "1", payload = Buffer.from(' {"large":9007199254740993,"a":1,"a":2} ')) => ({
@@ -57,13 +57,17 @@ test("local file picker runs the actual verifier without fetch, disables concurr
   const button = {disabled:false, addEventListener:(event,fn)=>handlers.set("button:"+event, fn)};
   const fileInput = {files:[], disabled:false, addEventListener:(event,fn)=>handlers.set("file:"+event, fn)};
   const status = {textContent:""};
+  const comparisonInput = {files:[],disabled:false,addEventListener:(event,fn)=>handlers.set("comparison:"+event,fn)};
+  const compareButton = {disabled:false,addEventListener:(event,fn)=>handlers.set("compare:"+event,fn)};
+  const compareStatus = {textContent:""};
   // Evaluate the real browser script with no module or fetch; any attempted
   // network call would fail the check rather than silently mocking the upload.
   vm.runInNewContext(readFileSync("web/archive.js","utf8"), {
-    document:{querySelector:id=>({"#archive-file":fileInput,"#verify-archive":button,"#archive-status":status})[id]},
+    document:{querySelector:id=>({"#archive-file":fileInput,"#verify-archive":button,"#archive-status":status,"#comparison-file":comparisonInput,"#compare-archives":compareButton,"#comparison-status":compareStatus})[id]},
     ArrayBuffer, TextEncoder, TextDecoder, atob, btoa, crypto:webcrypto
   });
   assert.equal(button.disabled,true);
+  assert.equal(compareButton.disabled,true);
   let resolveRead;
   let reads=0;
   fileInput.files=[{size:200,arrayBuffer:()=>{reads++;return new Promise(resolve=>{resolveRead=resolve;});}}];
@@ -72,6 +76,8 @@ test("local file picker runs the actual verifier without fetch, disables concurr
   const run=handlers.get("button:click")();
   assert.equal(button.disabled,true);
   assert.equal(fileInput.disabled,true);
+  assert.equal(comparisonInput.disabled,true);
+  assert.equal(compareButton.disabled,true);
   await handlers.get("button:click")();
   assert.equal(reads,1);
   resolveRead(bytes(archive(event())));
@@ -89,4 +95,68 @@ test("local file picker runs the actual verifier without fetch, disables concurr
   handlers.get("file:change")();
   await handlers.get("button:click")();
   assert.match(status.textContent,/Nothing was uploaded/);
+  fileInput.files=[{size:200,arrayBuffer:async()=>bytes(archive(event()))}];
+  comparisonInput.files=[{size:200,arrayBuffer:async()=>bytes(archive(event("2","demo-1","2")))}];
+  handlers.get("file:change")(); handlers.get("comparison:change")();
+  assert.equal(compareButton.disabled,false);
+  await handlers.get("compare:click")();
+  assert.match(compareStatus.textContent,/changed shared IDs: 1/);
+  assert.match(compareStatus.textContent,/attempts increased 1/);
+  assert.equal(compareButton.disabled,false);
+  assert.equal(comparisonInput.disabled,false);
+  comparisonInput.files=[{size:200,arrayBuffer:async()=>bytes("invalid")}];
+  handlers.get("comparison:change")();
+  assert.equal(compareStatus.textContent,"");
+  await handlers.get("compare:click")();
+  assert.match(compareStatus.textContent,/Archive comparison failed: Comparison:/);
+  assert.doesNotMatch(compareStatus.textContent,/demo-1/);
+  comparisonInput.files=[{size:200,arrayBuffer:async()=>{throw Error("private-filename.json")}}];
+  handlers.get("comparison:change")();
+  await handlers.get("compare:click")();
+  assert.match(compareStatus.textContent,/Could not read the selected archive/);
+  assert.doesNotMatch(compareStatus.textContent,/private-filename/);
+  let readsDuringComparison=0, finishBaseline;
+  fileInput.files=[{size:200,arrayBuffer:()=>{readsDuringComparison++;return new Promise(resolve=>{finishBaseline=resolve;})}}];
+  comparisonInput.files=[{size:200,arrayBuffer:async()=>bytes(archive(event()))}];
+  handlers.get("file:change")(); handlers.get("comparison:change")();
+  const pending=handlers.get("compare:click")();
+  assert.equal(button.disabled,true);assert.equal(compareButton.disabled,true);
+  await handlers.get("button:click")();
+  await handlers.get("compare:click")();
+  assert.equal(readsDuringComparison,1);
+  finishBaseline(bytes(archive(event())));
+  await pending;
+  assert.match(compareStatus.textContent,/unchanged shared IDs: 1/);
+  assert.equal(button.disabled,false);
+});
+
+test("compares verified files by exact IDs and reports all change dimensions without values", async () => {
+  const same=event("1","same","9223372036854775807");
+  const removed=event("2","old","3");
+  const changed=event("3","change","9007199254740993",Buffer.from([0,255]));
+  const decreased=event("4","decreased","7");
+  const reference=archive(same,removed,changed,decreased);
+  const candidate=archive(same,event("2","new","5"),{
+    ...changed, sequence:"4", attempts:"9007199254740994", received:"2026-12-02T00:00:00Z",
+    payload_base64:Buffer.from([0,254]).toString("base64"),
+    payload_sha256:createHash("sha256").update(Buffer.from([0,254])).digest("hex")
+  }, {...decreased,sequence:"5",attempts:"6"});
+  const result=await compare(bytes(reference),bytes(candidate),webcrypto.subtle);
+  assert.deepEqual(result,{
+    baselineEvents:4,comparisonEvents:4,
+    baselineDeliveries:(9223372036854775807n+3n+9007199254740993n+7n).toString(),
+    comparisonDeliveries:(9223372036854775807n+5n+9007199254740994n+6n).toString(),
+    added:1,missing:1,unchanged:1,changed:2,attemptsIncreased:1,attemptsDecreased:1,
+    payloadChanged:1,receivedChanged:1,sequenceChanged:2
+  });
+  assert.deepEqual(await compare(bytes(archive()),bytes(archive()),webcrypto.subtle),{
+    baselineEvents:0,comparisonEvents:0,baselineDeliveries:"0",comparisonDeliveries:"0",
+    added:0,missing:0,unchanged:0,changed:0,attemptsIncreased:0,attemptsDecreased:0,
+    payloadChanged:0,receivedChanged:0,sequenceChanged:0
+  });
+  const corrupt=structuredClone(candidate); corrupt.events[0].payload_base64="";
+  await assert.rejects(compare(bytes(reference),bytes(corrupt),webcrypto.subtle),/Comparison: Event 1: Payload SHA-256 mismatch/);
+  await assert.rejects(compare(bytes(corrupt),bytes(reference),webcrypto.subtle),/Baseline: Event 1: Payload SHA-256 mismatch/);
+  const caseDifference=await compare(bytes(archive(event("1","Case"))),bytes(archive(event("1","case"))),webcrypto.subtle);
+  assert.equal(caseDifference.added,1);assert.equal(caseDifference.missing,1);assert.equal(caseDifference.changed,0);
 });

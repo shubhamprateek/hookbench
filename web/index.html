@@ -52,10 +52,16 @@
     <a class="download-json" href="/api/events/export" download="hookbench-events.json">Download event archive (JSON)</a>
     <h3>Verify a downloaded archive</h3>
     <p id="archive-help">Choose a version 1 archive. Its structure and per-payload SHA-256 digests are checked on your device, never uploaded. This does not authenticate the exporter or prove the archive includes all retained events.</p>
-    <label for="archive-file">Archive file</label>
+    <label for="archive-file">Archive file (baseline for comparison)</label>
     <input id="archive-file" type="file" accept=".json,application/json" aria-describedby="archive-help">
     <div class="actions"><button type="button" class="secondary" id="verify-archive" disabled>Verify locally</button></div>
     <p id="archive-status" role="status"></p>
+    <h3>Compare with another archived snapshot</h3>
+    <p id="comparison-help">Choose an older or reference file above and a second archive below. Both files are independently verified locally, then matched by exact ID to count missing, new and changed records. No payload or ID values are displayed or uploaded.</p>
+    <label for="comparison-file">Comparison archive</label>
+    <input id="comparison-file" type="file" accept=".json,application/json" aria-describedby="comparison-help">
+    <div class="actions"><button type="button" class="secondary" id="compare-archives" disabled>Compare locally</button></div>
+    <p id="comparison-status" role="status"></p>
   </section>
 </main>
 </body>
