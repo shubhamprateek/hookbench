@@ -80,7 +80,7 @@ const archiveVerifier = (() => {
     return Uint8Array.from(decoded, char => char.charCodeAt(0));
   }
 
-  async function verify(bytes, subtle) {
+  async function validate(bytes, subtle) {
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > maxBytes) fail("Archive must be at most 8 MiB.");
     if (!subtle || typeof subtle.digest !== "function") fail("SHA-256 is unavailable. Open HookBench over HTTPS or localhost.");
     let text, envelope;
@@ -124,52 +124,131 @@ const archiveVerifier = (() => {
         fail("Event " + (index + 1) + ": " + error.message);
       }
     }
-    return {events: envelope.events.length, deliveries: deliveries.toString()};
+    return {rows: envelope.events, summary: {events: envelope.events.length, deliveries: deliveries.toString()}};
   }
 
-  function bind(fileInput, button, status, subtle) {
-    // Disable the file picker and action while the bounded check is in flight.
-    // No form or endpoint accepts the archive, even if scripts fail.
+  async function verify(bytes, subtle) {
+    return (await validate(bytes, subtle)).summary;
+  }
+
+  // Both archives must independently pass the same bounded validation.
+  // Match exact case-sensitive event IDs, not sequence, display order, or
+  // parsed JSON. Comparing canonical Base64 preserves exact original bytes.
+  async function compare(beforeBytes, afterBytes, subtle) {
+    let before, after;
+    try { before = await validate(beforeBytes, subtle); }
+    catch (error) { fail("Baseline: " + error.message); }
+    try { after = await validate(afterBytes, subtle); }
+    catch (error) { fail("Comparison: " + error.message); }
+    const previous = new Map(before.rows.map(row => [row.id, row]));
+    const report = {
+      baselineEvents: before.summary.events, comparisonEvents: after.summary.events,
+      baselineDeliveries: before.summary.deliveries, comparisonDeliveries: after.summary.deliveries,
+      added: 0, missing: 0, unchanged: 0, changed: 0,
+      attemptsIncreased: 0, attemptsDecreased: 0,
+      payloadChanged: 0, receivedChanged: 0, sequenceChanged: 0
+    };
+    for (const row of after.rows) {
+      const old = previous.get(row.id);
+      if (!old) { report.added++; continue; }
+      previous.delete(row.id);
+      const attemptsChanged = BigInt(row.attempts) - BigInt(old.attempts);
+      const payloadChanged = row.payload_base64 !== old.payload_base64;
+      const receivedChanged = row.received !== old.received;
+      const sequenceChanged = row.sequence !== old.sequence;
+      if (attemptsChanged > 0n) report.attemptsIncreased++;
+      if (attemptsChanged < 0n) report.attemptsDecreased++;
+      if (payloadChanged) report.payloadChanged++;
+      if (receivedChanged) report.receivedChanged++;
+      if (sequenceChanged) report.sequenceChanged++;
+      if (attemptsChanged !== 0n || payloadChanged || receivedChanged || sequenceChanged) report.changed++;
+      else report.unchanged++;
+    }
+    report.missing = previous.size;
+    return report;
+  }
+
+  function bind(fileInput, button, status, subtle, comparisonInput, compareButton, compareStatus) {
+    // Share admission between operations: at most two selected files are read,
+    // sequentially, and there is never a concurrent verification/comparison.
     let running = false;
-    button.disabled = true;
+    const ready = input => input.files.length === 1;
+    const updateControls = () => {
+      button.disabled = running || !ready(fileInput);
+      compareButton.disabled = running || !ready(fileInput) || !ready(comparisonInput);
+      fileInput.disabled = comparisonInput.disabled = running;
+    };
+    updateControls();
     fileInput.addEventListener("change", () => {
-      status.textContent = "";
-      button.disabled = running || fileInput.files.length !== 1;
+      status.textContent = compareStatus.textContent = "";
+      updateControls();
     });
-    button.addEventListener("click", async () => {
-      if (running || fileInput.files.length !== 1) return;
-      const file = fileInput.files[0];
-      if (file.size > maxBytes) {
-        status.textContent = "Archive must be at most 8 MiB. Nothing was uploaded.";
-        return;
+    comparisonInput.addEventListener("change", () => {
+      compareStatus.textContent = "";
+      updateControls();
+    });
+    const checkFiles = (files, output) => {
+      if (files.some(file => file.size > maxBytes)) {
+        output.textContent = "Each archive must be at most 8 MiB. Nothing was uploaded.";
+        return false;
       }
       if (!subtle || typeof subtle.digest !== "function") {
-        status.textContent = "SHA-256 is unavailable. Open HookBench over HTTPS or localhost.";
-        return;
+        output.textContent = "SHA-256 is unavailable. Open HookBench over HTTPS or localhost.";
+        return false;
       }
+      return true;
+    };
+    // Browser file-access failures may contain a local filename. Keep the
+    // visible error generic just as for invalid archive contents.
+    const readFile = async file => {
+      try { return await file.arrayBuffer(); }
+      catch { fail("Could not read the selected archive."); }
+    };
+    const run = async (output, progress, failure, work) => {
       running = true;
-      button.disabled = true;
-      fileInput.disabled = true;
-      status.textContent = "Checking archive locally…";
-      try {
-        const result = await verify(await file.arrayBuffer(), subtle);
-        status.textContent = "Verified " + result.events + " event(s), " + result.deliveries +
-          " delivery attempt(s). All payload digests match. This is not proof of authenticity or backup completeness.";
-      } catch (error) {
-        status.textContent = "Archive verification failed: " + error.message;
-      } finally {
+      updateControls();
+      output.textContent = progress;
+      try { output.textContent = await work(); }
+      catch (error) { output.textContent = failure + error.message; }
+      finally {
         running = false;
-        fileInput.disabled = false;
-        button.disabled = fileInput.files.length !== 1;
+        updateControls();
       }
+    };
+    button.addEventListener("click", async () => {
+      if (running || !ready(fileInput)) return;
+      const file = fileInput.files[0];
+      if (!checkFiles([file], status)) return;
+      await run(status, "Checking archive locally…", "Archive verification failed: ", async () => {
+        const result = await verify(await readFile(file), subtle);
+        return "Verified " + result.events + " event(s), " + result.deliveries +
+          " delivery attempt(s). All payload digests match. This is not proof of authenticity or backup completeness.";
+      });
+    });
+    compareButton.addEventListener("click", async () => {
+      if (running || !ready(fileInput) || !ready(comparisonInput)) return;
+      const baseline = fileInput.files[0], candidate = comparisonInput.files[0];
+      if (!checkFiles([baseline, candidate], compareStatus)) return;
+      await run(compareStatus, "Comparing two archives locally…", "Archive comparison failed: ", async () => {
+        const result = await compare(await readFile(baseline), await readFile(candidate), subtle);
+        return "Baseline: " + result.baselineEvents + " events / " + result.baselineDeliveries +
+          " attempts. Comparison: " + result.comparisonEvents + " events / " + result.comparisonDeliveries +
+          " attempts. Added IDs: " + result.added + "; missing IDs: " + result.missing +
+          "; unchanged shared IDs: " + result.unchanged + "; changed shared IDs: " + result.changed +
+          ". Among shared IDs (categories may overlap): attempts increased " + result.attemptsIncreased +
+          ", decreased " + result.attemptsDecreased + "; payload bytes changed " + result.payloadChanged +
+          "; receipt timestamp changed " + result.receivedChanged + "; insertion sequence changed " + result.sequenceChanged +
+          ". This compares only the two files, not live storage or restore success.";
+      });
     });
   }
 
-  return {verify, bind};
+  return {verify, compare, bind};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = archiveVerifier;
 if (typeof document !== "undefined") {
   archiveVerifier.bind(document.querySelector("#archive-file"), document.querySelector("#verify-archive"),
-    document.querySelector("#archive-status"), globalThis.crypto?.subtle);
+    document.querySelector("#archive-status"), globalThis.crypto?.subtle,
+    document.querySelector("#comparison-file"), document.querySelector("#compare-archives"), document.querySelector("#comparison-status"));
 }
