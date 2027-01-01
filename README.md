@@ -198,7 +198,9 @@ exporter, protect metadata cryptographically, or demonstrate recovery.
 Select the reference archive as the baseline and a second file as the
 comparison, then choose **Compare locally**. Both files must independently
 pass the same verification checks (each at most 8 MiB); no comparison is
-reported if either is invalid. The comparison matches exact event IDs and
+reported if either is invalid. The baseline is fully validated before the
+second file is read, so a corrupt or cancelled baseline never starts a
+candidate read. The comparison matches exact event IDs and
 reports added/missing IDs, unchanged and changed shared IDs, and separate
 counts of shared IDs whose attempts increased/decreased, original payload
 bytes, stored receipt timestamp, or insertion sequence changed. Categories
@@ -206,3 +208,11 @@ for shared IDs can overlap. Total delivery attempts are exact decimal counts
 in each file. Nothing is uploaded and no IDs, filenames, or payloads are
 included in the results. This compares two logical snapshots only, not their
 authenticity, live storage, or successful recovery.
+
+Use **Cancel verification** or **Cancel comparison** to stop a local check.
+Cancellation is cooperative: the currently pending file read or SHA-256
+operation must settle first, and synchronous JSON parsing is not interrupted.
+No further file or digest is started and no cancelled result is displayed.
+File pickers and both start buttons remain disabled until the operation
+finishes; then another check can safely start. The baseline and comparison
+still have independent limits; this is not a streaming archive parser.
