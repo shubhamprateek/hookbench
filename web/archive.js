@@ -15,6 +15,10 @@ const archiveVerifier = (() => {
     throw new Error(message);
   }
 
+  function ensureActive(operation) {
+    if (operation?.cancelled) fail("Archive check cancelled.");
+  }
+
   // JSON.parse accepts repeated keys. Walk only strings and containers in the
   // already-valid JSON to reject that ambiguity, including escaped aliases.
   // The version 1 envelope contains only an object, an array and row objects.
@@ -80,7 +84,8 @@ const archiveVerifier = (() => {
     return Uint8Array.from(decoded, char => char.charCodeAt(0));
   }
 
-  async function validate(bytes, subtle) {
+  async function validate(bytes, subtle, operation) {
+    ensureActive(operation);
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > maxBytes) fail("Archive must be at most 8 MiB.");
     if (!subtle || typeof subtle.digest !== "function") fail("SHA-256 is unavailable. Open HookBench over HTTPS or localhost.");
     let text, envelope;
@@ -101,6 +106,7 @@ const archiveVerifier = (() => {
     let previous = null;
     let deliveries = 0n;
     for (const [index, row] of envelope.events.entries()) {
+      ensureActive(operation);
       try {
         if (!exactFields(row, ["sequence", "id", "received", "attempts", "payload_base64", "payload_sha256"]) ||
             !validText(row.id, 128) || !validText(row.received, 64) ||
@@ -114,6 +120,7 @@ const archiveVerifier = (() => {
         }
         const payload = payloadBytes(row.payload_base64);
         const digest = new Uint8Array(await subtle.digest("SHA-256", payload));
+        ensureActive(operation);
         const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
         if (hex !== row.payload_sha256) fail("Payload SHA-256 mismatch.");
         ids.add(row.id);
@@ -140,6 +147,10 @@ const archiveVerifier = (() => {
     catch (error) { fail("Baseline: " + error.message); }
     try { after = await validate(afterBytes, subtle); }
     catch (error) { fail("Comparison: " + error.message); }
+    return compareValidated(before, after);
+  }
+
+  function compareValidated(before, after) {
     const previous = new Map(before.rows.map(row => [row.id, row]));
     const report = {
       baselineEvents: before.summary.events, comparisonEvents: after.summary.events,
@@ -168,22 +179,36 @@ const archiveVerifier = (() => {
     return report;
   }
 
-  function bind(fileInput, button, status, subtle, comparisonInput, compareButton, compareStatus) {
-    // Share admission between operations: at most two selected files are read,
-    // sequentially, and there is never a concurrent verification/comparison.
-    let running = false;
+  function bind(fileInput, button, status, subtle, comparisonInput, compareButton, compareStatus, cancelVerify, cancelCompare) {
+    // Hold admission until any outstanding browser read or digest settles.
+    // Cancellation is cooperative: stop at the next boundary, never start
+    // another operation while a cancelled promise can still complete.
+    let active = null;
     const ready = input => input.files.length === 1;
     const updateControls = () => {
-      button.disabled = running || !ready(fileInput);
-      compareButton.disabled = running || !ready(fileInput) || !ready(comparisonInput);
-      fileInput.disabled = comparisonInput.disabled = running;
+      button.disabled = !!active || !ready(fileInput);
+      compareButton.disabled = !!active || !ready(fileInput) || !ready(comparisonInput);
+      fileInput.disabled = comparisonInput.disabled = !!active;
+      cancelVerify.disabled = active?.kind !== "verify" || active.cancelled;
+      cancelCompare.disabled = active?.kind !== "compare" || active.cancelled;
     };
     updateControls();
+    function cancel(kind) {
+      if (active?.kind !== kind || active.cancelled) return;
+      active.cancelled = true;
+      active.output.textContent = "Cancelling after the current local read or digest…";
+      updateControls();
+    }
+    cancelVerify.addEventListener("click", () => cancel("verify"));
+    cancelCompare.addEventListener("click", () => cancel("compare"));
     fileInput.addEventListener("change", () => {
+      if (active?.kind === "verify") { compareStatus.textContent = ""; cancel("verify"); return; }
+      if (active?.kind === "compare") { status.textContent = ""; cancel("compare"); return; }
       status.textContent = compareStatus.textContent = "";
       updateControls();
     });
     comparisonInput.addEventListener("change", () => {
+      if (active?.kind === "compare") { cancel("compare"); return; }
       compareStatus.textContent = "";
       updateControls();
     });
@@ -200,37 +225,57 @@ const archiveVerifier = (() => {
     };
     // Browser file-access failures may contain a local filename. Keep the
     // visible error generic just as for invalid archive contents.
-    const readFile = async file => {
-      try { return await file.arrayBuffer(); }
-      catch { fail("Could not read the selected archive."); }
-    };
-    const run = async (output, progress, failure, work) => {
-      running = true;
+    async function validateFile(file, operation, label = "") {
+      ensureActive(operation);
+      let data;
+      try { data = await file.arrayBuffer(); }
+      catch { fail(label + "Could not read the selected archive."); }
+      ensureActive(operation);
+      try { return await validate(data, subtle, operation); }
+      catch (error) { fail(label + error.message); }
+    }
+    async function run(kind, output, progress, failure, work) {
+      const operation = {kind, output, cancelled: false};
+      active = operation;
       updateControls();
       output.textContent = progress;
-      try { output.textContent = await work(); }
-      catch (error) { output.textContent = failure + error.message; }
-      finally {
-        running = false;
+      try {
+        const message = await work(operation);
+        ensureActive(operation);
+        output.textContent = message;
+      } catch (error) {
+        output.textContent = operation.cancelled
+          ? "Archive check cancelled. No result was produced or uploaded."
+          : failure + error.message;
+      } finally {
+        active = null;
         updateControls();
       }
-    };
+    }
     button.addEventListener("click", async () => {
-      if (running || !ready(fileInput)) return;
+      if (active || !ready(fileInput)) return;
       const file = fileInput.files[0];
       if (!checkFiles([file], status)) return;
-      await run(status, "Checking archive locally…", "Archive verification failed: ", async () => {
-        const result = await verify(await readFile(file), subtle);
+      await run("verify", status, "Checking archive locally…", "Archive verification failed: ", async operation => {
+        const {summary: result} = await validateFile(file, operation);
         return "Verified " + result.events + " event(s), " + result.deliveries +
           " delivery attempt(s). All payload digests match. This is not proof of authenticity or backup completeness.";
       });
     });
     compareButton.addEventListener("click", async () => {
-      if (running || !ready(fileInput) || !ready(comparisonInput)) return;
+      if (active || !ready(fileInput) || !ready(comparisonInput)) return;
       const baseline = fileInput.files[0], candidate = comparisonInput.files[0];
       if (!checkFiles([baseline, candidate], compareStatus)) return;
-      await run(compareStatus, "Comparing two archives locally…", "Archive comparison failed: ", async () => {
-        const result = await compare(await readFile(baseline), await readFile(candidate), subtle);
+      await run("compare", compareStatus, "Checking baseline archive locally…", "Archive comparison failed: ", async operation => {
+        // Fully validate the first file before reading the second. There is
+        // no incomplete comparison and a bad/cancelled baseline never
+        // triggers a candidate read. Decoded baseline rows remain bounded.
+        const before = await validateFile(baseline, operation, "Baseline: ");
+        ensureActive(operation);
+        compareStatus.textContent = "Baseline verified. Checking comparison archive locally…";
+        const after = await validateFile(candidate, operation, "Comparison: ");
+        ensureActive(operation);
+        const result = compareValidated(before, after);
         return "Baseline: " + result.baselineEvents + " events / " + result.baselineDeliveries +
           " attempts. Comparison: " + result.comparisonEvents + " events / " + result.comparisonDeliveries +
           " attempts. Added IDs: " + result.added + "; missing IDs: " + result.missing +
@@ -250,5 +295,6 @@ if (typeof module === "object" && module.exports) module.exports = archiveVerifi
 if (typeof document !== "undefined") {
   archiveVerifier.bind(document.querySelector("#archive-file"), document.querySelector("#verify-archive"),
     document.querySelector("#archive-status"), globalThis.crypto?.subtle,
-    document.querySelector("#comparison-file"), document.querySelector("#compare-archives"), document.querySelector("#comparison-status"));
+    document.querySelector("#comparison-file"), document.querySelector("#compare-archives"), document.querySelector("#comparison-status"),
+    document.querySelector("#cancel-verify"), document.querySelector("#cancel-compare"));
 }

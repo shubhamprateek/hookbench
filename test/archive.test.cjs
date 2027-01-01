@@ -60,10 +60,12 @@ test("local file picker runs the actual verifier without fetch, disables concurr
   const comparisonInput = {files:[],disabled:false,addEventListener:(event,fn)=>handlers.set("comparison:"+event,fn)};
   const compareButton = {disabled:false,addEventListener:(event,fn)=>handlers.set("compare:"+event,fn)};
   const compareStatus = {textContent:""};
+  const cancelVerify = {disabled:false,addEventListener:(event,fn)=>handlers.set("cancel-verify:"+event,fn)};
+  const cancelCompare = {disabled:false,addEventListener:(event,fn)=>handlers.set("cancel-compare:"+event,fn)};
   // Evaluate the real browser script with no module or fetch; any attempted
   // network call would fail the check rather than silently mocking the upload.
   vm.runInNewContext(readFileSync("web/archive.js","utf8"), {
-    document:{querySelector:id=>({"#archive-file":fileInput,"#verify-archive":button,"#archive-status":status,"#comparison-file":comparisonInput,"#compare-archives":compareButton,"#comparison-status":compareStatus})[id]},
+    document:{querySelector:id=>({"#archive-file":fileInput,"#verify-archive":button,"#archive-status":status,"#comparison-file":comparisonInput,"#compare-archives":compareButton,"#comparison-status":compareStatus,"#cancel-verify":cancelVerify,"#cancel-compare":cancelCompare})[id]},
     ArrayBuffer, TextEncoder, TextDecoder, atob, btoa, crypto:webcrypto
   });
   assert.equal(button.disabled,true);
@@ -159,4 +161,154 @@ test("compares verified files by exact IDs and reports all change dimensions wit
   await assert.rejects(compare(bytes(corrupt),bytes(reference),webcrypto.subtle),/Baseline: Event 1: Payload SHA-256 mismatch/);
   const caseDifference=await compare(bytes(archive(event("1","Case"))),bytes(archive(event("1","case"))),webcrypto.subtle);
   assert.equal(caseDifference.added,1);assert.equal(caseDifference.missing,1);assert.equal(caseDifference.changed,0);
+});
+
+function browserControls(subtle = webcrypto.subtle) {
+  const controls = new Map();
+  const get = id => {
+    if (!controls.has(id)) controls.set(id, {
+      disabled: false, files: [], textContent: "", handlers: {},
+      addEventListener(type, fn) { this.handlers[type] = fn; }
+    });
+    return controls.get(id);
+  };
+  vm.runInNewContext(readFileSync("web/archive.js", "utf8"), {
+    document: {querySelector: get},
+    ArrayBuffer, TextEncoder, TextDecoder, atob, btoa, crypto: {subtle}
+  });
+  const choose = (id, file) => {
+    const input = get(id);
+    input.files = [file];
+    input.handlers.change();
+  };
+  return {get, choose, click: id => get(id).handlers.click()};
+}
+
+test("an invalid baseline stops comparison before the second file is read", async () => {
+  const {choose, get, click} = browserControls();
+  let candidateReads = 0;
+  choose("#archive-file", {size: 20, arrayBuffer: async () => bytes("invalid")});
+  choose("#comparison-file", {size: 200, arrayBuffer: async () => {
+    candidateReads++;
+    return bytes(archive(event()));
+  }});
+  await click("#compare-archives");
+  assert.match(get("#comparison-status").textContent, /Baseline:.*complete UTF-8 JSON/);
+  assert.equal(candidateReads, 0);
+  assert.equal(get("#compare-archives").disabled, false);
+});
+
+test("cancelling a baseline read holds admission and never reads the candidate", async () => {
+  const {choose, get, click} = browserControls();
+  let finish, baselineReads = 0, candidateReads = 0;
+  choose("#archive-file", {size: 200, arrayBuffer: () => {
+    baselineReads++;
+    return new Promise(resolve => {finish = resolve;});
+  }});
+  choose("#comparison-file", {size: 200, arrayBuffer: async () => {
+    candidateReads++;
+    return bytes(archive(event()));
+  }});
+  const pending = click("#compare-archives");
+  assert.equal(get("#cancel-compare").disabled, false);
+  assert.equal(get("#cancel-verify").disabled, true);
+  click("#cancel-compare");
+  assert.match(get("#comparison-status").textContent, /Cancelling/);
+  assert.equal(get("#cancel-compare").disabled, true);
+  assert.equal(get("#archive-file").disabled, true);
+  assert.equal(get("#comparison-file").disabled, true);
+  await click("#verify-archive");
+  await click("#compare-archives");
+  assert.equal(baselineReads, 1);
+  finish(bytes(archive(event())));
+  await pending;
+  assert.equal(candidateReads, 0);
+  assert.match(get("#comparison-status").textContent, /Archive check cancelled/);
+  assert.doesNotMatch(get("#comparison-status").textContent, /unchanged shared IDs/);
+  assert.equal(get("#archive-file").disabled, false);
+  assert.equal(get("#compare-archives").disabled, false);
+  choose("#archive-file", {size: 200, arrayBuffer: async () => bytes(archive(event()))});
+  await click("#compare-archives");
+  assert.equal(candidateReads, 1);
+  assert.match(get("#comparison-status").textContent, /unchanged shared IDs: 1/);
+});
+
+test("cancelling a pending digest stops the remaining events and recovers", async () => {
+  let resolveDigest, started, count = 0;
+  const firstStarted = new Promise(resolve => {started = resolve;});
+  const subtle = {digest: (algorithm, data) => {
+    count++;
+    if (count === 1) {
+      const pending = new Promise(resolve => {resolveDigest = resolve;});
+      started();
+      return pending.then(() => webcrypto.subtle.digest(algorithm, data));
+    }
+    return webcrypto.subtle.digest(algorithm, data);
+  }};
+  const {choose, get, click} = browserControls(subtle);
+  choose("#archive-file", {size: 400, arrayBuffer: async () => bytes(archive(event("1","first"),event("2","second")))});
+  const pending = click("#verify-archive");
+  await firstStarted;
+  assert.equal(get("#cancel-verify").disabled, false);
+  click("#cancel-verify");
+  assert.equal(get("#verify-archive").disabled, true);
+  assert.equal(get("#cancel-verify").disabled, true);
+  resolveDigest();
+  await pending;
+  assert.equal(count, 1, "cancelled verification must not start a second digest");
+  assert.match(get("#archive-status").textContent, /Archive check cancelled/);
+  await click("#verify-archive");
+  assert.equal(count, 3);
+  assert.match(get("#archive-status").textContent, /Verified 2 event/);
+  assert.equal(get("#cancel-verify").disabled, true);
+});
+
+test("candidate is read only after baseline verification; cancellation hides pending read errors", async () => {
+  const {choose, get, click} = browserControls();
+  let candidateStarted, failRead;
+  const started = new Promise(resolve => {candidateStarted = resolve;});
+  choose("#archive-file", {size: 200, arrayBuffer: async () => bytes(archive(event()))});
+  choose("#comparison-file", {size: 200, arrayBuffer: () => {
+    assert.match(get("#comparison-status").textContent, /Baseline verified/);
+    candidateStarted();
+    return new Promise((_, reject) => {failRead = reject;});
+  }});
+  const pending = click("#compare-archives");
+  await started;
+  click("#cancel-compare");
+  failRead(new Error("private-filename.json"));
+  await pending;
+  assert.match(get("#comparison-status").textContent, /Archive check cancelled/);
+  assert.doesNotMatch(get("#comparison-status").textContent, /private-filename|comparison failed|unchanged shared IDs/);
+  assert.equal(get("#compare-archives").disabled, false);
+
+  // A payload digest failure must stop the comparison as well as bad JSON.
+  const bad = archive(event());
+  bad.events[0].payload_base64 = "";
+  choose("#archive-file", {size: 200, arrayBuffer: async () => bytes(bad)});
+  let otherRead = false;
+  choose("#comparison-file", {size: 200, arrayBuffer: async () => {
+    otherRead = true;
+    return bytes(archive(event()));
+  }});
+  await click("#compare-archives");
+  assert.equal(otherRead, false);
+  assert.match(get("#comparison-status").textContent, /Baseline: Event 1: Payload SHA-256 mismatch/);
+});
+
+test("verifies and compares independently bounded 500-row 8 MiB archives with maximum-sized payloads", async () => {
+  const full = Buffer.alloc(16 * 1024, 0x61);
+  const empty = Buffer.alloc(0);
+  const rows = Array.from({length: 500}, (_,i) => event(String(i+1), "synthetic-"+i, "1", i < 375 ? full : empty));
+  const json = JSON.stringify(archive(...rows));
+  const max = 8 * 1024 * 1024;
+  assert(json.length <= max);
+  const exact = bytes(json + " ".repeat(max-json.length));
+  assert.equal(exact.byteLength, max);
+  const result = await compare(exact, exact, webcrypto.subtle);
+  assert.equal(result.baselineEvents, 500);
+  assert.equal(result.comparisonDeliveries, "500");
+  assert.equal(result.unchanged, 500);
+  assert.equal(result.changed, 0);
+  await assert.rejects(compare(exact, new ArrayBuffer(max+1), webcrypto.subtle), /Comparison:.*8 MiB/);
 });

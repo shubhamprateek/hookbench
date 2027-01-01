@@ -54,13 +54,13 @@
     <p id="archive-help">Choose a version 1 archive. Its structure and per-payload SHA-256 digests are checked on your device, never uploaded. This does not authenticate the exporter or prove the archive includes all retained events.</p>
     <label for="archive-file">Archive file (baseline for comparison)</label>
     <input id="archive-file" type="file" accept=".json,application/json" aria-describedby="archive-help">
-    <div class="actions"><button type="button" class="secondary" id="verify-archive" disabled>Verify locally</button></div>
+    <div class="actions"><button type="button" class="secondary" id="verify-archive" disabled>Verify locally</button><button type="button" class="secondary" id="cancel-verify" aria-controls="archive-status" disabled>Cancel verification</button></div>
     <p id="archive-status" role="status"></p>
     <h3>Compare with another archived snapshot</h3>
-    <p id="comparison-help">Choose an older or reference file above and a second archive below. Both files are independently verified locally, then matched by exact ID to count missing, new and changed records. No payload or ID values are displayed or uploaded.</p>
+    <p id="comparison-help">Choose an older or reference file above and a second archive below. The baseline is verified before reading the second file. Both files must pass local verification, then are matched by exact ID to count missing, new and changed records. No payload or ID values are displayed or uploaded. You can cancel either check; it stops after the current file read or digest finishes.</p>
     <label for="comparison-file">Comparison archive</label>
     <input id="comparison-file" type="file" accept=".json,application/json" aria-describedby="comparison-help">
-    <div class="actions"><button type="button" class="secondary" id="compare-archives" disabled>Compare locally</button></div>
+    <div class="actions"><button type="button" class="secondary" id="compare-archives" disabled>Compare locally</button><button type="button" class="secondary" id="cancel-compare" aria-controls="comparison-status" disabled>Cancel comparison</button></div>
     <p id="comparison-status" role="status"></p>
   </section>
 </main>
